@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { initializeApp } from "firebase/app";
 import { getFirestore, doc, getDoc, setDoc, onSnapshot } from "firebase/firestore";
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword,
+  createUserWithEmailAndPassword, signInWithPopup, GoogleAuthProvider, signOut } from "firebase/auth";
 
 // Firebase yapılandırması (kripto-sinyal projesi)
 const firebaseConfig = {
@@ -13,9 +15,11 @@ const firebaseConfig = {
 };
 const fbApp = initializeApp(firebaseConfig);
 const db = getFirestore(fbApp);
-// Tek ortak liste belgesi — tüm cihazlar buraya bakar
-const WATCH_DOC = doc(db, "kripto", "watchlist");
-const PORTFOLIO_DOC = doc(db, "kripto", "portfolio");
+const auth = getAuth(fbApp);
+const googleProvider = new GoogleAuthProvider();
+// Kullanıcıya özel veri yolları: users/{uid}/data/watchlist ve /portfolio
+const userWatchDoc = (uid) => doc(db, "users", uid, "data", "watchlist");
+const userPortfolioDoc = (uid) => doc(db, "users", uid, "data", "portfolio");
 
 // Döviz kurları (USD bazlı) — anahtarsız, fail-safe. Gelmezse sadece USD gösterilir.
 async function fetchRates() {
@@ -49,12 +53,27 @@ const STORAGE_KEY = "kripto_watch_v2";
 const PF_STORAGE_KEY = "kripto_portfoy_v1";
 const TABS = [
   { id: "piyasa", label: "Piyasa", icon: "📊" },
-  { id: "izleme", label: "İzleme", icon: "👁" },
   { id: "portfoy", label: "Portföy", icon: "💼" },
-  { id: "haberler", label: "Haberler", icon: "📰" },
   { id: "araclar", label: "Araçlar", icon: "🛠" },
   { id: "ayarlar", label: "Ayarlar", icon: "⚙" },
 ];
+// Grup içi alt-sekmeler
+const SUBTABS = {
+  piyasa: [
+    { id: "genel", label: "Genel" },
+    { id: "izleme", label: "İzleme" },
+    { id: "haberler", label: "Haberler" },
+  ],
+  araclar: [
+    { id: "tarayici", label: "Risk Tarayıcı" },
+    { id: "hesap", label: "Risk Hesap" },
+    { id: "kaldirac", label: "Kaldıraç" },
+  ],
+  ayarlar: [
+    { id: "baglantilar", label: "Bağlantılar" },
+  ],
+  portfoy: [],
+};
 const TG_TOKEN_KEY = "kripto_tg_token";
 const TG_CHAT_KEY = "kripto_tg_chat";
 
@@ -1591,7 +1610,91 @@ function LeverageSim() {
   );
 }
 
+function AuthScreen() {
+  const [mode, setMode] = useState("login"); // login | register
+  const [email, setEmail] = useState("");
+  const [pass, setPass] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const trErr = (code) => {
+    if (!code) return "Bir hata oluştu.";
+    if (code.includes("invalid-credential") || code.includes("wrong-password") || code.includes("user-not-found")) return "E-posta veya şifre hatalı.";
+    if (code.includes("email-already-in-use")) return "Bu e-posta zaten kayıtlı.";
+    if (code.includes("weak-password")) return "Şifre en az 6 karakter olmalı.";
+    if (code.includes("invalid-email")) return "Geçersiz e-posta.";
+    if (code.includes("popup-closed")) return "Google penceresi kapatıldı.";
+    return "Hata: " + code;
+  };
+
+  const doEmail = async () => {
+    setErr(""); setBusy(true);
+    try {
+      if (mode === "login") await signInWithEmailAndPassword(auth, email.trim(), pass);
+      else await createUserWithEmailAndPassword(auth, email.trim(), pass);
+    } catch (e) { setErr(trErr(e.code || e.message)); }
+    finally { setBusy(false); }
+  };
+  const doGoogle = async () => {
+    setErr(""); setBusy(true);
+    try { await signInWithPopup(auth, googleProvider); }
+    catch (e) { setErr(trErr(e.code || e.message)); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center",
+      background: "var(--page-grad)", padding: 20, fontFamily: "'SF Mono','Menlo','Consolas',monospace" }}>
+      <div style={{ ...S.card, maxWidth: 380, width: "100%" }}>
+        <div style={{ textAlign: "center", marginBottom: 20 }}>
+          <div style={{ fontSize: 28 }}>📈</div>
+          <div style={{ fontSize: 9, letterSpacing: 2, color: "#5b8def", marginTop: 4 }}>KRİPTO SİNYAL PANELİ</div>
+          <h1 style={{ fontSize: 20, fontWeight: 700, margin: "4px 0 0", color: "var(--text0)" }}>Sinyal Terminali</h1>
+        </div>
+
+        <div style={{ display: "flex", gap: 6, marginBottom: 16 }}>
+          <button className="chip" onClick={() => setMode("login")}
+            style={{ ...S.filterChip, flex: 1, borderColor: mode === "login" ? "#5b8def" : "var(--border2)", color: mode === "login" ? "#5b8def" : "var(--text2)" }}>Giriş Yap</button>
+          <button className="chip" onClick={() => setMode("register")}
+            style={{ ...S.filterChip, flex: 1, borderColor: mode === "register" ? "#5b8def" : "var(--border2)", color: mode === "register" ? "#5b8def" : "var(--text2)" }}>Kayıt Ol</button>
+        </div>
+
+        <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="E-posta" type="email"
+          style={{ ...S.input }} />
+        <input value={pass} onChange={(e) => setPass(e.target.value)} placeholder="Şifre" type="password"
+          onKeyDown={(e) => e.key === "Enter" && doEmail()} style={{ ...S.input }} />
+
+        <button className="chip" onClick={doEmail} disabled={busy}
+          style={{ ...S.addBtn, width: "100%", padding: "11px", marginTop: 4, opacity: busy ? 0.6 : 1 }}>
+          {busy ? "…" : mode === "login" ? "Giriş Yap" : "Kayıt Ol"}
+        </button>
+
+        <div style={{ textAlign: "center", color: "var(--text4)", fontSize: 11, margin: "14px 0" }}>— veya —</div>
+
+        <button className="chip" onClick={doGoogle} disabled={busy}
+          style={{ width: "100%", padding: "11px", background: "var(--bg1)", border: "1px solid var(--border2)",
+            borderRadius: 8, color: "var(--text0)", fontSize: 13, fontWeight: 600, cursor: "pointer",
+            display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
+          <span style={{ fontSize: 15 }}>G</span> Google ile devam et
+        </button>
+
+        {err && <div style={{ color: "#ff4d6d", fontSize: 12, marginTop: 12, textAlign: "center" }}>{err}</div>}
+
+        <div style={{ ...S.muted, fontSize: 10, marginTop: 16, textAlign: "center", lineHeight: 1.5 }}>
+          Verilerin (izleme listesi, portföy) yalnızca senin hesabına bağlıdır ve başkaları göremez.
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
+  const [user, setUser] = useState(undefined); // undefined=yükleniyor, null=çıkış, obje=giriş
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => setUser(u || null));
+    return () => unsub();
+  }, []);
+
   const [watch, setWatch] = useState(() => {
     try { const s = JSON.parse(localStorage.getItem(STORAGE_KEY)); if (Array.isArray(s) && s.length) return s; } catch (e) {}
     return ["BTC", "ETH", "SOL"];
@@ -1607,6 +1710,12 @@ export default function App() {
   const [sortMode, setSortMode] = useState("default");
   const [filterMode, setFilterMode] = useState("all");
   const [tab, setTab] = useState("piyasa");
+  const [subtab, setSubtab] = useState("genel");
+  // ana sekme değişince ilk alt-sekmeye dön
+  useEffect(() => {
+    const subs = SUBTABS[tab] || [];
+    if (subs.length > 0) setSubtab(subs[0].id);
+  }, [tab]);
   const [theme, setTheme] = useState(() => localStorage.getItem("kripto_theme") || "system");
 
   // Temayı uygula: koyu / açık / sistem
@@ -1651,7 +1760,10 @@ export default function App() {
 
   // Portföyü Firebase'den dinle
   useEffect(() => {
-    const unsub = onSnapshot(PORTFOLIO_DOC, (snap) => {
+    if (!user) return; // giriş yoksa senkron yok
+    pfReady.current = false;
+    const ref = userPortfolioDoc(user.uid);
+    const unsub = onSnapshot(ref, (snap) => {
       if (snap.exists()) {
         const data = snap.data();
         if (Array.isArray(data.tx)) {
@@ -1660,52 +1772,51 @@ export default function App() {
           try { localStorage.setItem(PF_STORAGE_KEY, JSON.stringify(data.tx)); } catch (e) {}
         }
       } else {
-        setDoc(PORTFOLIO_DOC, { tx: [] }).catch(() => {});
+        setDoc(ref, { tx: [] }).catch(() => {});
       }
       pfReady.current = true;
     }, () => { pfReady.current = true; });
     return () => unsub();
     // eslint-disable-next-line
-  }, []);
+  }, [user]);
 
   // Portföy değişince kaydet + Firebase'e yaz
   useEffect(() => {
     try { localStorage.setItem(PF_STORAGE_KEY, JSON.stringify(tx)); } catch (e) {}
-    if (!pfReady.current) return;
+    if (!user || !pfReady.current) return;
     if (pfSkip.current) { pfSkip.current = false; return; }
-    setDoc(PORTFOLIO_DOC, { tx }).catch(() => {});
-  }, [tx]);
+    setDoc(userPortfolioDoc(user.uid), { tx }).catch(() => {});
+  }, [tx, user]);
 
   // Firebase'i dinle: başka cihazda değişince burada da güncellensin
   useEffect(() => {
-    const unsub = onSnapshot(WATCH_DOC, (snap) => {
+    if (!user) return;
+    fbReady.current = false;
+    const ref = userWatchDoc(user.uid);
+    const unsub = onSnapshot(ref, (snap) => {
       if (snap.exists()) {
         const data = snap.data();
         if (Array.isArray(data.coins)) {
-          skipNextWrite.current = true; // bu güncellemeyi tekrar Firebase'e yazma
+          skipNextWrite.current = true;
           setWatch(data.coins);
           try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data.coins)); } catch (e) {}
         }
       } else {
-        // belge yoksa, mevcut listeyle ilk kez oluştur
-        setDoc(WATCH_DOC, { coins: watch }).catch(() => {});
+        setDoc(ref, { coins: watch }).catch(() => {});
       }
       fbReady.current = true;
-    }, (err) => {
-      // Firebase'e ulaşılamazsa (offline vb.) sessizce yerel listeyle devam
-      fbReady.current = true;
-    });
+    }, () => { fbReady.current = true; });
     return () => unsub();
     // eslint-disable-next-line
-  }, []);
+  }, [user]);
 
   // Liste değişince: yerel kaydet + Firebase'e yaz
   useEffect(() => {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(watch)); } catch (e) {}
-    if (!fbReady.current) return;           // henüz Firebase hazır değilse bekle
-    if (skipNextWrite.current) { skipNextWrite.current = false; return; } // Firebase'den geldiyse geri yazma
-    setDoc(WATCH_DOC, { coins: watch }).catch(() => {});
-  }, [watch]);
+    if (!user || !fbReady.current) return;
+    if (skipNextWrite.current) { skipNextWrite.current = false; return; }
+    setDoc(userWatchDoc(user.uid), { coins: watch }).catch(() => {});
+  }, [watch, user]);
 
   const loadAll = useCallback(async () => {
     const results = {};
@@ -1806,6 +1917,19 @@ export default function App() {
 
   // sel'e haber riskini ekle (varsa)
   const sel = baseSel ? { ...baseSel, newsRisk: selNewsRisk } : baseSel;
+
+  // Giriş kontrolü
+  if (user === undefined) {
+    return (
+      <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center",
+        background: "var(--page-grad)", color: "var(--text2)", fontFamily: "system-ui" }}>
+        Yükleniyor…
+      </div>
+    );
+  }
+  if (user === null) {
+    return <AuthScreen />;
+  }
 
   return (
     <div style={S.page}>
@@ -1913,6 +2037,8 @@ export default function App() {
               style={{ ...S.chipSm, borderColor: "var(--border2)", color: "var(--text2)" }}>
               {theme === "dark" ? "🌙" : theme === "light" ? "☀️" : "🖥"}
             </button>
+            <button className="chip" title="Çıkış yap" onClick={() => signOut(auth)}
+              style={{ ...S.chipSm, borderColor: "var(--border2)", color: "var(--text3)" }}>⎋</button>
             <span className="live-dot" />
           </div>
         </header>
@@ -1929,8 +2055,23 @@ export default function App() {
           </nav>
 
           <div className="content">
-          {/* ===== PİYASA SEKMESİ ===== */}
-          {tab === "piyasa" && (<>
+          {/* Alt-sekme çubuğu (grubun alt-sekmesi varsa) */}
+          {(SUBTABS[tab] || []).length > 1 && (
+            <div style={{ display: "flex", gap: 6, marginBottom: 14, flexWrap: "wrap" }}>
+              {SUBTABS[tab].map((st) => (
+                <button key={st.id} className="chip" onClick={() => setSubtab(st.id)}
+                  style={{ ...S.filterChip, padding: "7px 14px", fontSize: 12.5,
+                    borderColor: subtab === st.id ? "#5b8def" : "var(--border2)",
+                    color: subtab === st.id ? "#5b8def" : "var(--text2)",
+                    background: subtab === st.id ? "rgba(91,141,239,0.08)" : "transparent" }}>
+                  {st.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* ===== PİYASA GRUBU ===== */}
+          {tab === "piyasa" && subtab === "genel" && (<>
         {/* Piyasa genel görünümü */}
         <MarketOverview onAddCoin={addSymbol} watch={watch} setTab={setTab} />
 
@@ -2083,7 +2224,7 @@ export default function App() {
           </>)}
 
           {/* ===== İZLEME SEKMESİ ===== */}
-          {tab === "izleme" && (<>
+          {tab === "piyasa" && subtab === "izleme" && (<>
         {/* İzleme listesi */}
         <div style={S.card}>
           <div style={S.cardHead}>İZLEME LİSTESİ ({watch.length})</div>
@@ -2142,16 +2283,18 @@ export default function App() {
           </>)}
 
           {/* ===== HABERLER SEKMESİ ===== */}
-          {tab === "haberler" && (<>
+          {tab === "piyasa" && subtab === "haberler" && (<>
         <NewsTab watch={watch} />
           </>)}
 
           {/* ===== ARAÇLAR SEKMESİ ===== */}
-          {tab === "araclar" && (<>
+          {tab === "araclar" && subtab === "tarayici" && (<>
         <RiskScanner />
-
+          </>)}
+          {tab === "araclar" && subtab === "hesap" && (<>
         <RiskCalc />
-
+          </>)}
+          {tab === "araclar" && subtab === "kaldirac" && (<>
         <LeverageSim />
           </>)}
 
