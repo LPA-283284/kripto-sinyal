@@ -916,6 +916,7 @@ async function fetchGlobal() {
     btcDom: d.market_cap_percentage.btc,
     ethDom: d.market_cap_percentage.eth,
     totalMcap: d.total_market_cap.usd,
+    totalVol: d.total_volume.usd,
     mcapChange: d.market_cap_change_percentage_24h_usd,
   };
 }
@@ -973,22 +974,19 @@ const fmtBig = (n) => {
   return `$${n.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 };
 
-function MarketOverview({ onAddCoin, watch, setTab }) {
+function MarketOverview() {
   const [fg, setFg] = useState(null);
   const [glob, setGlob] = useState(null);
-  const [trend, setTrend] = useState(null);
   const [err, setErr] = useState(false);
-  const [addMsg, setAddMsg] = useState("");
 
   useEffect(() => {
     let alive = true;
     const load = async () => {
       try {
-        const [f, g, t] = await Promise.allSettled([fetchFearGreed(), fetchGlobal(), fetchTrending()]);
+        const [f, g] = await Promise.allSettled([fetchFearGreed(), fetchGlobal()]);
         if (!alive) return;
         if (f.status === "fulfilled") setFg(f.value);
         if (g.status === "fulfilled") setGlob(g.value);
-        if (t.status === "fulfilled") setTrend(t.value);
         if (f.status !== "fulfilled" && g.status !== "fulfilled") setErr(true);
       } catch (e) { if (alive) setErr(true); }
     };
@@ -1029,41 +1027,68 @@ function MarketOverview({ onAddCoin, watch, setTab }) {
               <div style={{ fontSize: 13, fontWeight: 700, marginTop: 6, color: glob.mcapChange >= 0 ? "#00e08a" : "#ff4d6d" }}>
                 {glob.mcapChange >= 0 ? "▲" : "▼"} {Math.abs(glob.mcapChange).toFixed(2)}% <span style={{ color: "var(--text4)", fontWeight: 500 }}>(24s)</span>
               </div>
+              {glob.totalVol != null && (
+                <div style={{ fontSize: 12, color: "var(--text3)", marginTop: 6 }}>
+                  24s Hacim: <span style={{ fontWeight: 700, color: "var(--text1)" }}>{fmtBig(glob.totalVol)}</span>
+                </div>
+              )}
             </>
           ) : <div style={S.moLoad}>…</div>}
         </div>
 
-        {/* Trend coinler */}
-        <div className="mo-full" style={{ ...S.moCell }}>
-          <div style={S.moKey}>🔥 Trend Coinler <span style={{ color: "var(--text4)", fontWeight: 400 }}>(eklemek için dokun)</span></div>
-          {trend ? (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
-              {trend.map((t) => {
-                const already = watch && watch.includes(t);
-                return (
-                  <button key={t} className="chip"
-                    onClick={async () => {
-                      if (already) { setAddMsg(`${t} zaten listende`); return; }
-                      setAddMsg(`${t} ekleniyor…`);
-                      const r = await onAddCoin(t);
-                      setAddMsg(r.msg);
-                      if (r.ok && setTab) setTab("izleme");
-                    }}
-                    style={{ ...S.trendChip, cursor: "pointer", opacity: already ? 0.5 : 1,
-                      display: "inline-flex", alignItems: "center", gap: 4 }}>
-                    {already ? "✓" : "+"} {t}
-                  </button>
-                );
-              })}
-            </div>
-          ) : <div style={S.moLoad}>…</div>}
-          {addMsg && <div style={{ ...S.muted, marginTop: 8, fontSize: 11 }}>{addMsg}</div>}
-        </div>
       </div>
       {err && <div style={{ ...S.muted, marginTop: 8 }}>Bazı piyasa verileri şu an alınamadı (kaynak geçici sınır koymuş olabilir).</div>}
       <div style={{ ...S.muted, marginTop: 8, fontSize: 10.5 }}>
-        Veriler: alternative.me (Korku/Açgözlülük) ve CoinGecko (hakimiyet, piyasa değeri, trend). 5 dk'da bir güncellenir.
+        Veriler: alternative.me (Korku/Açgözlülük) ve CoinGecko (hakimiyet, piyasa değeri, hacim). 5 dk'da bir güncellenir.
         Korku/Açgözlülük bir duygu göstergesidir, fiyat tahmini değildir.
+      </div>
+    </div>
+  );
+}
+
+// Trend Coinler — bağımsız kart (sayfanın altında durur). Coin eklerken sekme
+// DEĞİŞTİRMEZ: kullanıcı olduğu yerde kalır, mesajla bilgilendirilir.
+function TrendCoins({ onAddCoin, watch }) {
+  const [trend, setTrend] = useState(null);
+  const [addMsg, setAddMsg] = useState("");
+
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try { const t = await fetchTrending(); if (alive) setTrend(t); } catch (e) {}
+    };
+    load();
+    const id = setInterval(load, 5 * 60 * 1000);
+    return () => { alive = false; clearInterval(id); };
+  }, []);
+
+  return (
+    <div style={S.card}>
+      <div style={S.cardHead}>🔥 TREND COİNLER <span style={{ color: "var(--text4)", fontWeight: 400, letterSpacing: 0 }}>(izlemeye eklemek için dokun)</span></div>
+      {trend ? (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
+          {trend.map((t) => {
+            const already = watch && watch.includes(t);
+            return (
+              <button key={t} className="chip"
+                onClick={async () => {
+                  if (already) { setAddMsg(`${t} zaten listende`); return; }
+                  setAddMsg(`${t} ekleniyor…`);
+                  const r = await onAddCoin(t);
+                  setAddMsg(r.ok ? `${r.msg} — İzleme sekmesinde hazır` : r.msg);
+                }}
+                style={{ ...S.trendChip, cursor: "pointer", opacity: already ? 0.5 : 1,
+                  display: "inline-flex", alignItems: "center", gap: 4 }}>
+                {already ? "✓" : "+"} {t}
+              </button>
+            );
+          })}
+        </div>
+      ) : <div style={S.moLoad}>…</div>}
+      {addMsg && <div style={{ ...S.muted, marginTop: 8, fontSize: 11 }}>{addMsg}</div>}
+      <div style={{ ...S.muted, marginTop: 8, fontSize: 10.5 }}>
+        DİKKAT: Trend olmak "iyi yatırım" demek DEĞİLDİR — çoğu trend coin pump-dump döngüsündedir.
+        Eklemeden önce Araçlar → Risk Tarayıcı'dan geçir.
       </div>
     </div>
   );
@@ -2223,9 +2248,9 @@ function AuthScreen() {
       background: "var(--page-grad)", padding: 20, fontFamily: "'SF Mono','Menlo','Consolas',monospace" }}>
       <div style={{ ...S.card, maxWidth: 380, width: "100%" }}>
         <div style={{ textAlign: "center", marginBottom: 20 }}>
-          <div style={{ fontSize: 28 }}>📈</div>
-          <div style={{ fontSize: 9, letterSpacing: 2, color: "#5b8def", marginTop: 4 }}>PROFESYONEL RİSK ASİSTANI</div>
-          <h1 style={{ fontSize: 20, fontWeight: 700, margin: "4px 0 0", color: "var(--text0)" }}>Profesyonel Risk Asistanı</h1>
+          <img src="logo.png" alt="" style={{ width: 72, height: 72, borderRadius: 16 }}
+            onError={(e) => { e.currentTarget.outerHTML = "<div style='font-size:28px'>📈</div>"; }} />
+          <h1 style={{ fontSize: 20, fontWeight: 700, margin: "10px 0 0", color: "var(--text0)" }}>Profesyonel Risk Asistanı</h1>
         </div>
 
         <div style={{ display: "flex", gap: 6, marginBottom: 16 }}>
@@ -2470,7 +2495,8 @@ export default function App() {
     try {
       const r = await resolveExchange(base, interval.v);
       setWatch((w) => w.includes(base) ? w : [...w, base]);
-      setSelected(base);
+      // Not: setSelected ÇAĞRILMAZ — kullanıcı olduğu ekranda kalır; coin verisi
+      // arka planda yüklenir ve İzleme sekmesinde hazır olur (boş ekran sorunu çözümü).
       return { ok: true, msg: `${base} eklendi (${r.ex})`, ex: r.ex };
     } catch (e) {
       return { ok: false, msg: `${base} borsalarda bulunamadı` };
@@ -2611,11 +2637,9 @@ export default function App() {
       <div className="shell" style={S.shell}>
         <header style={S.header}>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <span style={{ fontSize: 22 }}>📈</span>
-            <div>
-              <div style={S.kicker}>PROFESYONEL RİSK ASİSTANI</div>
-              <h1 style={S.title}>Profesyonel Risk Asistanı</h1>
-            </div>
+            <img src="logo.png" alt="" style={{ width: 36, height: 36, borderRadius: 9 }}
+              onError={(e) => { e.currentTarget.outerHTML = "<span style='font-size:22px'>📈</span>"; }} />
+            <h1 style={S.title}>Profesyonel Risk Asistanı</h1>
           </div>
           <div style={S.liveBox}>
             <button className="chip" onClick={() => loadAll()} style={{ ...S.chipSm, borderColor: "#5b8def", color: "#5b8def" }}>⟳</button>
@@ -2664,7 +2688,7 @@ export default function App() {
           {/* ===== PİYASA GRUBU ===== */}
           {tab === "piyasa" && subtab === "genel" && (<>
         {/* Piyasa genel görünümü */}
-        <MarketOverview onAddCoin={addSymbol} watch={watch} setTab={setTab} />
+        <MarketOverview />
 
         {/* Üst coin şeritleri */}
         <div className="strip-scroll" style={{ marginBottom: 16 }}>
@@ -2828,6 +2852,9 @@ export default function App() {
             <AISummary base={selected} data={sel} />
           </div>
         )}
+
+        {/* Trend coinler — en altta, keşif amaçlı */}
+        <TrendCoins onAddCoin={addSymbol} watch={watch} />
           </>)}
 
           {/* ===== İZLEME SEKMESİ ===== */}
