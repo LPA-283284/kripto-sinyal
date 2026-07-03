@@ -69,7 +69,8 @@ const SUBTABS = {
     { id: "tarayici", label: "Risk Tarayıcı" },
     { id: "hesap", label: "Risk Hesap" },
     { id: "kaldirac", label: "Kaldıraç" },
-    { id: "gunluk", label: "Sinyal Günlüğü" },
+    { id: "gunluk", label: "Performans" },
+    { id: "backtest", label: "Backtest" },
   ],
   ayarlar: [
     { id: "baglantilar", label: "Bağlantılar" },
@@ -300,8 +301,12 @@ function buildSignal(input) {
     else reasons.push(`Bollinger: ${boll.pos}`);
   }
   let verdict, tone;
-  if (score >= 3) { verdict = "AL"; tone = "buy"; }
-  else if (score <= -3) { verdict = "SAT"; tone = "sell"; }
+  // Eşik ±2 (eski ±3 yapısal olarak neredeyse hiç sinyal üretmiyordu: osilatör ile
+  // trend göstergeleri birbirini iptal ediyor). Kalite kontrolü artık aşağıdaki
+  // filtrelerde: EMA200 trend kapısı, hacim teyidi, anomali filtresi, BTC filtresi.
+  // Sonuç: "trend yönünde momentum + washout girişi" — ölçülebilir, tutarlı bir kural.
+  if (score >= 2) { verdict = "AL"; tone = "buy"; }
+  else if (score <= -2) { verdict = "SAT"; tone = "sell"; }
   else { verdict = "BEKLE"; tone = "hold"; }
   let strength = maxScore ? Math.abs(score) / maxScore : 0;
   const price = c[c.length - 1];
@@ -324,6 +329,12 @@ function buildSignal(input) {
       } else {
         reasons.push(`Ana trend (EMA${trendP}): ${trendState}`);
       }
+      // Rejim: yatay/sıkışma — fiyat uzun ortalamanın dibinde geziniyorsa trend sinyalleri zayıftır
+      const distPct = Math.abs(price - trendEma) / price * 100;
+      if (distPct < 1.5 && verdict !== "BEKLE") {
+        strength = Math.max(0, strength - 0.1);
+        reasons.push(`Rejim: YATAY/SIKIŞMA (fiyat EMA${trendP}'e %${distPct.toFixed(1)} mesafede) — kırılım netleşmeden temkinli ol`);
+      }
     }
   }
 
@@ -338,6 +349,51 @@ function buildSignal(input) {
         if (ratio >= 1.5) { volConfirm = "güçlü"; strength = Math.min(1, strength + 0.1); reasons.push(`✓ Hacim teyidi var (ortalamanın ${ratio.toFixed(1)}x'i)`); }
         else if (ratio < 0.8) { volConfirm = "yok"; strength = Math.max(0, strength - 0.15); reasons.push(`⚠ Hacim teyidi YOK (ortalamanın ${(ratio * 100).toFixed(0)}%'i) — sinyal zayıf`); }
         else { volConfirm = "normal"; reasons.push("Hacim normal seviyede"); }
+      }
+    }
+  }
+
+  // ── VERİ KALİTESİ + PİYASA REJİMİ KONTROLLERİ ──
+  if (isOhlc) {
+    const atrQ = calcATR(input);
+    const last = input[input.length - 1];
+    if (atrQ != null && last.high != null) {
+      // Anormal mum: YÖN DUYARLI filtre.
+      // Yukarı anormal mum → AL bastırılır (pompayı kovalama = fake pump tuzağı).
+      // Aşağı anormal mum → SAT bastırılır (panik dibinde satma tuzağı).
+      // Aşağı anormal mum sonrası AL (washout girişi) meşrudur ama uyarıyla ve temkinle.
+      const range = last.high - last.low;
+      const chg = Math.abs(last.close - last.open) / (last.open || 1) * 100;
+      const anomal = range > 4 * atrQ || chg > 12;
+      const upCandle = last.close >= last.open;
+      if (anomal && upCandle && verdict === "AL") {
+        verdict = "BEKLE"; tone = "hold";
+        strength = Math.max(0, strength - 0.2);
+        reasons.push("⛔ Anormal YUKARI mum — pompayı kovalamak fake pump tuzağıdır, AL bastırıldı");
+      } else if (anomal && !upCandle && verdict === "SAT") {
+        verdict = "BEKLE"; tone = "hold";
+        strength = Math.max(0, strength - 0.2);
+        reasons.push("⛔ Anormal AŞAĞI mum — panik dibinde satış tuzaktır, SAT bastırıldı");
+      } else if (anomal && !upCandle && verdict === "AL") {
+        strength = Math.max(0, strength - 0.1);
+        reasons.push("⚠ Sert düşüş mumu sonrası giriş — stop olmadan asla, pozisyonu küçült");
+      }
+      // Rejim: yüksek volatilite dönemi — aynı sinyal her piyasada çalışmaz
+      const atrPct = (atrQ / price) * 100;
+      if (atrPct > 5) {
+        strength = Math.max(0, strength - 0.1);
+        reasons.push(`Rejim: YÜKSEK VOLATİLİTE (ATR fiyatın %${atrPct.toFixed(1)}'i) — güvenilirlik düşer, pozisyon küçült`);
+      }
+    }
+    // Eksik mum kontrolü: veri boşluğu = düşük likidite/borsa sorunu işareti
+    if (input.length >= 30 && input[0].time != null) {
+      const deltas = [];
+      for (let i = Math.max(1, input.length - 50); i < input.length; i++) deltas.push(input[i].time - input[i - 1].time);
+      const med = deltas.slice().sort((a, b) => a - b)[Math.floor(deltas.length / 2)];
+      const gaps = deltas.filter((d) => d > med * 1.9).length;
+      if (gaps >= 2) {
+        strength = Math.max(0, strength - 0.1);
+        reasons.push(`⚠ Veride ${gaps} mum boşluğu — düşük likidite veya borsa sorunu olabilir`);
       }
     }
   }
@@ -413,8 +469,11 @@ async function fetchOpenInterestHistory(base) {
 }
 
 async function fetchLongShortRatio(base) {
+  // Büyük oyuncuların POZİSYON oranı (topLongShortPositionRatio) kullanılır.
+  // Retail hesap SAYISI oranı (globalLongShortAccountRatio) zayıf bir sinyaldir:
+  // 1000 küçük hesap 1 balinadan az şey söyler.
   try {
-    const r = await fetch(`${FAPI}/futures/data/globalLongShortAccountRatio?symbol=${base}USDT&period=1h&limit=1`);
+    const r = await fetch(`${FAPI}/futures/data/topLongShortPositionRatio?symbol=${base}USDT&period=1h&limit=1`);
     if (!r.ok) return null;
     const j = await r.json();
     if (!Array.isArray(j) || j.length === 0) return null;
@@ -479,19 +538,20 @@ function analyzeDerivatives(data) {
   // Long/Short oranı: aşırı uçlar ters sinyal olabilir (kalabalık genelde yanılır)
   let longShortBias = "nötr";
   if (data.lsr != null) {
-    if (data.lsr > 2) { longShortBias = "aşırı long"; score -= 1; reasons.push(`Long/Short ${data.lsr.toFixed(2)} — kalabalık aşırı long, dikkat`); }
-    else if (data.lsr > 1.2) { longShortBias = "long ağırlıklı"; reasons.push(`Long/Short ${data.lsr.toFixed(2)} — longlar baskın`); }
-    else if (data.lsr < 0.5) { longShortBias = "aşırı short"; score += 1; reasons.push(`Long/Short ${data.lsr.toFixed(2)} — kalabalık aşırı short`); }
-    else if (data.lsr < 0.83) { longShortBias = "short ağırlıklı"; reasons.push(`Long/Short ${data.lsr.toFixed(2)} — shortlar baskın`); }
-    else { reasons.push(`Long/Short dengeli (${data.lsr.toFixed(2)})`); }
+    if (data.lsr > 2) { longShortBias = "aşırı long"; score -= 1; reasons.push(`Büyük oyuncu Long/Short ${data.lsr.toFixed(2)} — aşırı long, dikkat`); }
+    else if (data.lsr > 1.2) { longShortBias = "long ağırlıklı"; reasons.push(`Büyük oyuncu Long/Short ${data.lsr.toFixed(2)} — longlar baskın`); }
+    else if (data.lsr < 0.5) { longShortBias = "aşırı short"; score += 1; reasons.push(`Büyük oyuncu Long/Short ${data.lsr.toFixed(2)} — aşırı short`); }
+    else if (data.lsr < 0.83) { longShortBias = "short ağırlıklı"; reasons.push(`Büyük oyuncu Long/Short ${data.lsr.toFixed(2)} — shortlar baskın`); }
+    else { reasons.push(`Büyük oyuncu Long/Short dengeli (${data.lsr.toFixed(2)})`); }
   }
 
-  // Order book bid/ask baskısı
+  // Emir defteri: yalnızca BİLGİ — skora katılmaz. Anlık derinlik spoofing'le
+  // (büyük sahte emir koy-kaldır) kolayca manipüle edilir; puanlamaya güvenilmez.
   let orderBookBias = "nötr";
   if (data.ob && data.ob.bidPct != null) {
     const b = data.ob.bidPct;
-    if (b > 60) { orderBookBias = "alış baskısı"; score += 1; reasons.push(`Emir defterinde alış baskısı (%${b.toFixed(0)} bid)`); }
-    else if (b < 40) { orderBookBias = "satış baskısı"; score -= 1; reasons.push(`Emir defterinde satış baskısı (%${(100-b).toFixed(0)} ask)`); }
+    if (b > 60) { orderBookBias = "alış baskısı"; reasons.push(`Emir defterinde alış baskısı (%${b.toFixed(0)} bid) — bilgi amaçlı, skora katılmaz`); }
+    else if (b < 40) { orderBookBias = "satış baskısı"; reasons.push(`Emir defterinde satış baskısı (%${(100-b).toFixed(0)} ask) — bilgi amaçlı, skora katılmaz`); }
     else { reasons.push(`Emir defteri dengeli (%${b.toFixed(0)} bid)`); }
   }
 
@@ -678,7 +738,103 @@ function journalStats(items) {
   const decisive = tp + st;
   const hitRate = decisive ? (tp / decisive) * 100 : null;
   const avgResult = resolved.length ? resolved.reduce((a, it) => a + (it.resultPct || 0), 0) / resolved.length : null;
-  return { total: items.length, resolvedCount: resolved.length, tp, st, tm, hitRate, avgResult, pending: items.filter((i) => i.status === "bekliyor").length };
+  // R çarpanı: sonuç / riske atılan mesafe. +1R = "riskin kadar kazandın".
+  const rVals = resolved.map((it) => {
+    const riskPct = it.price && it.stop ? Math.abs(it.price - it.stop) / it.price * 100 : null;
+    return riskPct ? (it.resultPct || 0) / riskPct : null;
+  }).filter((v) => v != null);
+  const avgR = rVals.length ? rVals.reduce((a, b) => a + b, 0) / rVals.length : null;
+  // Max drawdown (kronolojik kümülatif % eğrisi üzerinde)
+  const chrono = resolved.slice().sort((a, b) => a.time - b.time);
+  let peak = 0, cum = 0, maxDD = 0;
+  chrono.forEach((it) => { cum += it.resultPct || 0; peak = Math.max(peak, cum); maxDD = Math.max(maxDD, peak - cum); });
+  // Kırılımlar: coin bazlı ve zaman dilimi bazlı başarı
+  const groupBy = (keyFn) => {
+    const m = {};
+    resolved.forEach((it) => {
+      const k = keyFn(it);
+      if (!m[k]) m[k] = { tp: 0, st: 0, tm: 0, sum: 0, n: 0 };
+      m[k][it.status === "TP" ? "tp" : it.status === "STOP" ? "st" : "tm"]++;
+      m[k].sum += it.resultPct || 0; m[k].n++;
+    });
+    return Object.entries(m).map(([k, v]) => ({
+      key: k, ...v, hit: (v.tp + v.st) ? (v.tp / (v.tp + v.st)) * 100 : null, avg: v.n ? v.sum / v.n : 0,
+    })).sort((a, b) => b.n - a.n);
+  };
+  return { total: items.length, resolvedCount: resolved.length, tp, st, tm, hitRate, avgResult, avgR, maxDD,
+    byCoin: groupBy((it) => it.base), byIv: groupBy((it) => it.iv || "?"),
+    pending: items.filter((i) => i.status === "bekliyor").length };
+}
+
+// ── BACKTEST MOTORU ─────────────────────────────────────────
+// Canlıda kullanılan buildSignal kuralının TA KENDİSİNİ geçmiş mumlarda yürütür.
+// Kurallar: tek seferde tek pozisyon; giriş sinyal mumunun kapanışı; çıkış stop/TP1
+// hangisi önce vurulursa (aynı mumda ikisi de → kötümser STOP); 72 mumda sonuç yoksa
+// kapanışla ZAMAN; her işlemden %0.1 toplam ücret düşülür. Kayma (slippage) DAHİL DEĞİLDİR.
+const BT_FEE_PCT = 0.1;      // giriş+çıkış toplam ücret varsayımı
+const BT_HORIZON = 72;       // mum cinsinden maksimum bekleme
+const BT_WARMUP = 220;       // EMA200 için ısınma
+
+async function fetchBacktestData(base, iv) {
+  // Backtest için uzun geçmiş: önce Binance (1000 mum), olmazsa diğer borsalar (300 mum)
+  try {
+    const url = `https://api.binance.com/api/v3/klines?symbol=${base}USDT&interval=${BINANCE_IV[iv]}&limit=1000`;
+    const r = await fetch(url);
+    if (r.ok) {
+      const j = await r.json();
+      if (Array.isArray(j) && j.length > BT_WARMUP + 50)
+        return { ohlc: j.map((k) => ({ time: Math.floor(k[0] / 1000), open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5] })), src: "Binance (1000 mum)" };
+    }
+  } catch (e) {}
+  const { ohlc, ex } = await resolveExchange(base, iv);
+  return { ohlc, src: `${ex} (300 mum — kısa geçmiş, sonuçlar daha az anlamlı)` };
+}
+
+function runBacktestOnData(ohlc) {
+  const data = ohlc.slice(0, -1); // açık mumu at — canlıyla aynı kural
+  const trades = [];
+  let i = BT_WARMUP;
+  let suppressed = 0;
+  while (i < data.length - 1) {
+    const sig = buildSignal(data.slice(0, i + 1));
+    if (!sig || sig.verdict === "BEKLE" || sig.stop == null) {
+      if (sig && sig.reasons.some((r) => r.includes("bastırıldı"))) suppressed++;
+      i++; continue;
+    }
+    const long = sig.verdict === "AL";
+    const entry = sig.price, stop = sig.stop, tp1 = sig.tp1;
+    const riskPct = Math.abs(entry - stop) / entry * 100;
+    let status = null, resultPct = null, exitIdx = null;
+    for (let k = i + 1; k < Math.min(i + 1 + BT_HORIZON, data.length); k++) {
+      const c = data[k];
+      const hitStop = long ? c.low <= stop : c.high >= stop;
+      const hitTp = long ? c.high >= tp1 : c.low <= tp1;
+      if (hitStop) { status = "STOP"; resultPct = ((long ? stop - entry : entry - stop) / entry) * 100; exitIdx = k; break; }
+      if (hitTp) { status = "TP"; resultPct = ((long ? tp1 - entry : entry - tp1) / entry) * 100; exitIdx = k; break; }
+    }
+    if (status == null) {
+      const lastIdx = Math.min(i + BT_HORIZON, data.length - 1);
+      const close = data[lastIdx].close;
+      status = "ZAMAN"; resultPct = ((long ? close - entry : entry - close) / entry) * 100; exitIdx = lastIdx;
+    }
+    resultPct -= BT_FEE_PCT; // ücretler
+    trades.push({ time: data[i].time, verdict: sig.verdict, entry, stop, tp1, status, resultPct, riskPct, r: riskPct > 0 ? resultPct / riskPct : 0 });
+    i = exitIdx + 1; // pozisyon kapanmadan yeni işlem yok (gerçekçi)
+  }
+  // İstatistikler
+  const tp = trades.filter((t) => t.status === "TP").length;
+  const st = trades.filter((t) => t.status === "STOP").length;
+  const tm = trades.filter((t) => t.status === "ZAMAN").length;
+  const decisive = tp + st;
+  const hitRate = decisive ? (tp / decisive) * 100 : null;
+  const avgResult = trades.length ? trades.reduce((a, t) => a + t.resultPct, 0) / trades.length : null;
+  const avgR = trades.length ? trades.reduce((a, t) => a + t.r, 0) / trades.length : null;
+  const totalPct = trades.reduce((a, t) => a + t.resultPct, 0);
+  // Max drawdown: kümülatif % eğrisinde tepe→dip en büyük düşüş
+  let peak = 0, cum = 0, maxDD = 0;
+  const curve = trades.map((t) => { cum += t.resultPct; peak = Math.max(peak, cum); maxDD = Math.max(maxDD, peak - cum); return cum; });
+  return { trades, tp, st, tm, hitRate, avgResult, avgR, totalPct, maxDD, curve, suppressed,
+    from: trades.length ? trades[0].time : null, to: trades.length ? trades[trades.length - 1].time : null };
 }
 
 const TONE = { buy: "#00e08a", sell: "#ff4d6d", hold: "#f0c040" };
@@ -1197,7 +1353,7 @@ function TelegramSetup() {
   const test = async () => {
     save();
     setBusy(true); setMsg("Test mesajı gönderiliyor…");
-    const ok = await sendTelegram("✅ Kripto Sinyal Terminali bağlandı. Bildirimler buraya gelecek.");
+    const ok = await sendTelegram("✅ Profesyonel Risk Asistanı bağlandı. Bildirimler buraya gelecek.");
     setMsg(ok ? "Başarılı! Telegram'ı kontrol et." : "Gönderilemedi — token veya chat ID hatalı olabilir.");
     setBusy(false);
   };
@@ -1836,6 +1992,92 @@ function LeverageSim() {
   );
 }
 
+function BacktestPanel() {
+  const [coin, setCoin] = useState("BTC");
+  const [iv, setIv] = useState("4h");
+  const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState(null);
+  const [err, setErr] = useState("");
+  const [src, setSrc] = useState("");
+
+  const run = async () => {
+    const base = coin.trim().toUpperCase();
+    if (!base) return;
+    setBusy(true); setErr(""); setRes(null);
+    try {
+      const { ohlc, src: s } = await fetchBacktestData(base, iv);
+      setSrc(s);
+      // Ağır hesap — arayüzü kilitlememek için bir tık nefes
+      await new Promise((r) => setTimeout(r, 30));
+      setRes(runBacktestOnData(ohlc));
+    } catch (e) { setErr(`${base} için veri alınamadı.`); }
+    finally { setBusy(false); }
+  };
+
+  const fmtT = (t) => new Date(t * 1000).toLocaleDateString("tr-TR", { day: "2-digit", month: "2-digit", year: "2-digit" });
+  const colorPct = (v) => (v == null ? "var(--text3)" : v >= 0 ? "#00e08a" : "#ff4d6d");
+
+  return (
+    <div style={S.card}>
+      <div style={S.cardHead}>BACKTEST — AYNI KURAL, GEÇMİŞ VERİ</div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+        <input value={coin} onChange={(e) => setCoin(e.target.value)} placeholder="Coin (örn. BTC)"
+          style={{ ...S.input, width: 120 }} />
+        {["15m", "1h", "4h", "1d"].map((v) => (
+          <button key={v} className="chip" onClick={() => setIv(v)}
+            style={{ ...S.filterChip, borderColor: iv === v ? "#5b8def" : "var(--border2)", color: iv === v ? "#5b8def" : "var(--text2)" }}>{v}</button>
+        ))}
+        <button className="chip" onClick={run} disabled={busy} style={{ ...S.addBtn, opacity: busy ? 0.6 : 1 }}>
+          {busy ? "Hesaplanıyor…" : "Çalıştır"}
+        </button>
+      </div>
+      <div style={{ ...S.muted, marginTop: 6, fontSize: 10.5 }}>
+        Kapsam: ~1000 mum → 15m ≈ 10 gün · 1h ≈ 41 gün · 4h ≈ 5.5 ay · 1d ≈ 2.7 yıl. En anlamlısı 4h ve 1d'dir.
+      </div>
+      {err && <div style={{ color: "#ff4d6d", marginTop: 8, fontSize: 12.5 }}>{err}</div>}
+
+      {res && (
+        <>
+          <div style={{ ...S.riskStats, marginTop: 12 }}>
+            <div style={S.riskStat}><span style={S.riskStatKey}>İşlem sayısı</span><span style={S.riskStatVal}>{res.trades.length} {res.from ? `(${fmtT(res.from)} → ${fmtT(res.to)})` : ""}</span></div>
+            <div style={S.riskStat}><span style={S.riskStatKey}>İsabet (TP / TP+STOP)</span>
+              <span style={{ ...S.riskStatVal, color: res.hitRate == null ? "var(--text3)" : res.hitRate >= 50 ? "#00e08a" : "#ff4d6d" }}>
+                {res.hitRate == null ? "—" : `%${res.hitRate.toFixed(0)}`} ({res.tp} TP / {res.st} STOP / {res.tm} zaman)</span></div>
+            <div style={S.riskStat}><span style={S.riskStatKey}>Toplam sonuç (bileşiksiz, ücret dahil)</span>
+              <span style={{ ...S.riskStatVal, color: colorPct(res.totalPct) }}>{res.totalPct >= 0 ? "+" : ""}{res.totalPct.toFixed(1)}%</span></div>
+            <div style={S.riskStat}><span style={S.riskStatKey}>Ortalama R (risk çarpanı)</span>
+              <span style={{ ...S.riskStatVal, color: colorPct(res.avgR) }}>{res.avgR == null ? "—" : res.avgR.toFixed(2) + "R"}</span></div>
+            <div style={S.riskStat}><span style={S.riskStatKey}>Maksimum düşüş (drawdown)</span>
+              <span style={{ ...S.riskStatVal, color: "#ff4d6d" }}>−{res.maxDD.toFixed(1)} puan</span></div>
+            <div style={S.riskStat}><span style={S.riskStatKey}>Trend filtresinin bastırdığı sinyal</span><span style={S.riskStatVal}>{res.suppressed}</span></div>
+          </div>
+
+          <div style={{ marginTop: 12 }}>
+            {res.trades.slice(-20).reverse().map((t, i) => (
+              <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "5px 0",
+                borderBottom: "1px solid var(--border1)", fontSize: 12 }}>
+                <span style={{ color: t.verdict === "AL" ? "#00e08a" : "#ff4d6d", fontWeight: 700, minWidth: 34 }}>{t.verdict}</span>
+                <span style={{ color: "var(--text3)" }}>{fmtT(t.time)}</span>
+                <span style={{ color: J_COLOR[t.status] }}>{t.status}</span>
+                <span style={{ color: colorPct(t.resultPct), fontWeight: 700, minWidth: 70, textAlign: "right" }}>
+                  {t.resultPct >= 0 ? "+" : ""}{t.resultPct.toFixed(2)}%</span>
+              </div>
+            ))}
+          </div>
+
+          <div style={{ ...S.muted, marginTop: 12, fontSize: 10.5 }}>
+            Kaynak: {src}. DÜRÜSTLÜK NOTU: Geçmiş performans geleceği GARANTİ ETMEZ. Bu test kayma
+            (slippage) içermez, tek pozisyon varsayar ve sınırlı geçmişe bakar; gerçek sonuçlar daha
+            kötü olabilir. 30'dan az işlem varsa istatistik anlamlı değildir. İsabet %50 altındaysa ve
+            ortalama R negatifse bu kural bu coinde/zaman diliminde ÇALIŞMIYOR demektir — bu da değerli
+            bilgidir: seni o işlemlerden korur.
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 const J_COLOR = { TP: "#00e08a", STOP: "#ff4d6d", ZAMAN: "#f0c040", "bekliyor": "var(--text3)", "VERİ YOK": "var(--text4)" };
 function SignalJournal({ user }) {
   const [items, setItems] = useState(null);
@@ -1858,7 +2100,7 @@ function SignalJournal({ user }) {
   return (
     <div style={S.card}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <div style={S.cardHead}>SİNYAL GÜNLÜĞÜ — SİSTEM KENDİNİ ÖLÇÜYOR</div>
+        <div style={S.cardHead}>PERFORMANS PANELİ — CANLI SİNYAL KARNESİ</div>
         <button className="chip" onClick={refresh} disabled={busy} style={{ ...S.addBtn, opacity: busy ? 0.6 : 1 }}>
           {busy ? "…" : "Yenile"}
         </button>
@@ -1886,8 +2128,34 @@ function SignalJournal({ user }) {
               </span></div>
             <div style={S.riskStat}><span style={S.riskStatKey}>TP / STOP / Zaman</span>
               <span style={S.riskStatVal}>{stats.tp} / {stats.st} / {stats.tm}</span></div>
+            <div style={S.riskStat}><span style={S.riskStatKey}>Ortalama R çarpanı</span>
+              <span style={{ ...S.riskStatVal, color: stats.avgR == null ? "var(--text3)" : stats.avgR >= 0 ? "#00e08a" : "#ff4d6d" }}>
+                {stats.avgR == null ? "—" : `${stats.avgR.toFixed(2)}R`}</span></div>
+            <div style={S.riskStat}><span style={S.riskStatKey}>Maksimum düşüş</span>
+              <span style={{ ...S.riskStatVal, color: "#ff4d6d" }}>−{stats.maxDD.toFixed(1)} puan</span></div>
             <div style={S.riskStat}><span style={S.riskStatKey}>Bekleyen</span><span style={S.riskStatVal}>{stats.pending}</span></div>
           </div>
+
+          {(stats.byCoin.length > 0 || stats.byIv.length > 0) && (
+            <div style={{ marginTop: 14 }}>
+              <div style={{ fontSize: 11, fontWeight: 800, color: "var(--text3)", letterSpacing: 0.5, marginBottom: 6 }}>COİN BAZLI BAŞARI</div>
+              {stats.byCoin.slice(0, 8).map((g) => (
+                <div key={g.key} style={{ display: "flex", justifyContent: "space-between", fontSize: 12, padding: "3px 0", borderBottom: "1px solid var(--border1)" }}>
+                  <span style={{ color: "var(--text1)", fontWeight: 600 }}>{g.key} <span style={{ color: "var(--text4)" }}>({g.n})</span></span>
+                  <span style={{ color: g.hit == null ? "var(--text3)" : g.hit >= 50 ? "#00e08a" : "#ff4d6d" }}>
+                    {g.hit == null ? "—" : `%${g.hit.toFixed(0)}`} · ort {g.avg >= 0 ? "+" : ""}{g.avg.toFixed(1)}%</span>
+                </div>
+              ))}
+              <div style={{ fontSize: 11, fontWeight: 800, color: "var(--text3)", letterSpacing: 0.5, margin: "10px 0 6px" }}>ZAMAN DİLİMİ BAZLI</div>
+              {stats.byIv.map((g) => (
+                <div key={g.key} style={{ display: "flex", justifyContent: "space-between", fontSize: 12, padding: "3px 0", borderBottom: "1px solid var(--border1)" }}>
+                  <span style={{ color: "var(--text1)", fontWeight: 600 }}>{g.key} <span style={{ color: "var(--text4)" }}>({g.n})</span></span>
+                  <span style={{ color: g.hit == null ? "var(--text3)" : g.hit >= 50 ? "#00e08a" : "#ff4d6d" }}>
+                    {g.hit == null ? "—" : `%${g.hit.toFixed(0)}`} · ort {g.avg >= 0 ? "+" : ""}{g.avg.toFixed(1)}%</span>
+                </div>
+              ))}
+            </div>
+          )}
 
           <div style={{ marginTop: 12 }}>
             {recent.map((it) => (
@@ -1954,8 +2222,8 @@ function AuthScreen() {
       <div style={{ ...S.card, maxWidth: 380, width: "100%" }}>
         <div style={{ textAlign: "center", marginBottom: 20 }}>
           <div style={{ fontSize: 28 }}>📈</div>
-          <div style={{ fontSize: 9, letterSpacing: 2, color: "#5b8def", marginTop: 4 }}>KRİPTO SİNYAL PANELİ</div>
-          <h1 style={{ fontSize: 20, fontWeight: 700, margin: "4px 0 0", color: "var(--text0)" }}>Sinyal Terminali</h1>
+          <div style={{ fontSize: 9, letterSpacing: 2, color: "#5b8def", marginTop: 4 }}>PROFESYONEL RİSK ASİSTANI</div>
+          <h1 style={{ fontSize: 20, fontWeight: 700, margin: "4px 0 0", color: "var(--text0)" }}>Profesyonel Risk Asistanı</h1>
         </div>
 
         <div style={{ display: "flex", gap: 6, marginBottom: 16 }}>
@@ -2134,6 +2402,13 @@ export default function App() {
         const prev = prevVerdicts.current[base];
         if (prev && prev !== d.sig.verdict && d.sig.verdict !== "BEKLE") {
           if (soundOn) beep(d.sig.tone);
+          // BİLDİRİM KAPISI: Telegram yalnızca kaliteli sinyalde çalar —
+          // güven "güçlü" + hacim teyidi eksik değil + bilinen haber riski yüksek değil.
+          // (Günlüğe HER sinyal kaydedilir; kapı sadece bildirimi filtreler.)
+          const notifyOk = d.sig.confidence === "güçlü"
+            && d.sig.volConfirm !== "yok"
+            && (!d.newsRisk || d.newsRisk.level !== "yüksek");
+          if (notifyOk) {
           // Telegram bildirimi (token/chat varsa) — türev ve haber bilgisiyle genişletilmiş
           const conf = Math.round(d.sig.strength * 100);
           let extra = "";
@@ -2145,6 +2420,7 @@ export default function App() {
           }
           if (d.newsRisk) extra += `\nHaber riski: ${d.newsRisk.level}`;
           sendTelegram(`🔔 ${base}/USDT → ${d.sig.verdict}\nGüven: %${conf}\nFiyat: ${fmtPrice(d.price)}\nZaman uyumu: ${d.mtf ? d.mtf.align : "—"}${extra}\n\n(Bu bir bilgilendirmedir, yatırım tavsiyesi değildir.)`);
+          }
           // Sinyal günlüğüne kaydet — sistemin isabet oranı böyle ölçülür
           if (user && (d.sig.verdict === "AL" || d.sig.verdict === "SAT")) {
             recordJournalSignal(user.uid, {
@@ -2335,8 +2611,8 @@ export default function App() {
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <span style={{ fontSize: 22 }}>📈</span>
             <div>
-              <div style={S.kicker}>KRİPTO SİNYAL PANELİ</div>
-              <h1 style={S.title}>Sinyal Terminali</h1>
+              <div style={S.kicker}>PROFESYONEL RİSK ASİSTANI</div>
+              <h1 style={S.title}>Profesyonel Risk Asistanı</h1>
             </div>
           </div>
           <div style={S.liveBox}>
@@ -2499,6 +2775,14 @@ export default function App() {
             </div>
 
             {/* ===== TÜREV PİYASA ANALİZİ (opsiyonel — Binance vadeli verisi varsa) ===== */}
+            {!sel.derivative && (
+              <div style={{ ...S.signalNote, marginTop: 14, padding: "10px 12px", border: "1px solid var(--border2)", borderRadius: 10 }}>
+                ⚠ Türev verisine (funding, açık pozisyon, long/short) şu an ulaşılamıyor. Bulunduğun
+                ülkeden Binance vadeli uçları engellenmiş olabilir — Birleşik Krallık'ta bu yaygındır ve
+                hesabının hangi ülkede açıldığından bağımsızdır; önemli olan tarayıcının eriştiği ağdır.
+                Sinyal, spot veriyle çalışmaya devam eder; sadece türev bağlamı eksik kalır.
+              </div>
+            )}
             {sel.derivative && sel.derivAnalysis && (
               <div style={{ ...S.signalBox, borderColor: "var(--border2)", marginTop: 14 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
@@ -2611,6 +2895,9 @@ export default function App() {
           </>)}
           {tab === "araclar" && subtab === "gunluk" && (<>
         <SignalJournal user={user} />
+          </>)}
+          {tab === "araclar" && subtab === "backtest" && (<>
+        <BacktestPanel />
           </>)}
           {tab === "araclar" && subtab === "kaldirac" && (<>
         <LeverageSim />
