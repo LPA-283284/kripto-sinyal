@@ -20,6 +20,7 @@ const googleProvider = new GoogleAuthProvider();
 // Kullanıcıya özel veri yolları: users/{uid}/data/watchlist ve /portfolio
 const userWatchDoc = (uid) => doc(db, "users", uid, "data", "watchlist");
 const userPortfolioDoc = (uid) => doc(db, "users", uid, "data", "portfolio");
+const userJournalDoc = (uid) => doc(db, "users", uid, "data", "journal");
 
 // Döviz kurları (USD bazlı) — anahtarsız, fail-safe. Gelmezse sadece USD gösterilir.
 async function fetchRates() {
@@ -68,6 +69,7 @@ const SUBTABS = {
     { id: "tarayici", label: "Risk Tarayıcı" },
     { id: "hesap", label: "Risk Hesap" },
     { id: "kaldirac", label: "Kaldıraç" },
+    { id: "gunluk", label: "Sinyal Günlüğü" },
   ],
   ayarlar: [
     { id: "baglantilar", label: "Bağlantılar" },
@@ -100,35 +102,35 @@ const GATE_IV    = { "15m": "15m", "1h": "1h", "4h": "4h", "1d": "1d" };
 const BYBIT_IV   = { "15m": "15", "1h": "60", "4h": "240", "1d": "D" };
 
 async function ohlcBinance(base, iv) {
-  const url = `https://api.binance.com/api/v3/klines?symbol=${base}USDT&interval=${BINANCE_IV[iv]}&limit=120`;
+  const url = `https://api.binance.com/api/v3/klines?symbol=${base}USDT&interval=${BINANCE_IV[iv]}&limit=300`;
   const r = await fetch(url); if (!r.ok) throw new Error("x");
   const j = await r.json();
   if (!Array.isArray(j) || !j.length) throw new Error("empty");
-  return j.map((k) => ({ time: Math.floor(k[0] / 1000), open: +k[1], high: +k[2], low: +k[3], close: +k[4] }));
+  return j.map((k) => ({ time: Math.floor(k[0] / 1000), open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5] }));
 }
 async function ohlcMexc(base, iv) {
-  const url = `https://api.mexc.com/api/v3/klines?symbol=${base}USDT&interval=${MEXC_IV[iv]}&limit=120`;
+  const url = `https://api.mexc.com/api/v3/klines?symbol=${base}USDT&interval=${MEXC_IV[iv]}&limit=300`;
   const r = await fetch(url); if (!r.ok) throw new Error("x");
   const j = await r.json();
   if (!Array.isArray(j) || !j.length) throw new Error("empty");
-  return j.map((k) => ({ time: Math.floor(k[0] / 1000), open: +k[1], high: +k[2], low: +k[3], close: +k[4] }));
+  return j.map((k) => ({ time: Math.floor(k[0] / 1000), open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5] }));
 }
 async function ohlcGate(base, iv) {
-  const url = `https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=${base}_USDT&interval=${GATE_IV[iv]}&limit=120`;
+  const url = `https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=${base}_USDT&interval=${GATE_IV[iv]}&limit=300`;
   const r = await fetch(url); if (!r.ok) throw new Error("x");
   const j = await r.json();
   if (!Array.isArray(j) || !j.length) throw new Error("empty");
   // Gate: [time, volume, close, high, low, open, ...]
-  return j.map((k) => ({ time: parseInt(k[0]), open: +k[5], high: +k[3], low: +k[4], close: +k[2] }));
+  return j.map((k) => ({ time: parseInt(k[0]), open: +k[5], high: +k[3], low: +k[4], close: +k[2], volume: +k[1] }));
 }
 async function ohlcBybit(base, iv) {
-  const url = `https://api.bybit.com/v5/market/kline?category=spot&symbol=${base}USDT&interval=${BYBIT_IV[iv]}&limit=120`;
+  const url = `https://api.bybit.com/v5/market/kline?category=spot&symbol=${base}USDT&interval=${BYBIT_IV[iv]}&limit=300`;
   const r = await fetch(url); if (!r.ok) throw new Error("x");
   const j = await r.json();
   const list = j && j.result && j.result.list;
   if (!Array.isArray(list) || !list.length) throw new Error("empty");
   // Bybit yeni->eski: [start, open, high, low, close, ...]
-  return list.slice().reverse().map((k) => ({ time: Math.floor(+k[0] / 1000), open: +k[1], high: +k[2], low: +k[3], close: +k[4] }));
+  return list.slice().reverse().map((k) => ({ time: Math.floor(+k[0] / 1000), open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5] }));
 }
 
 const EXCHANGES = [
@@ -151,23 +153,29 @@ async function resolveExchange(base, iv) {
 }
 
 // ── Göstergeler ────────────────────────────────────────────
-function calcRSI(c, p = 14) {
-  if (c.length < p + 1) return null;
+// Wilder RSI — piyasa standardı (TradingView/Binance ile eşleşir).
+// İlk p barın basit ortalamasıyla başlar, sonra Wilder yumuşatması uygular.
+function rsiSeries(c, p = 14) {
+  const out = new Array(c.length).fill(null);
+  if (c.length < p + 1) return out;
   let g = 0, l = 0;
-  for (let i = c.length - p; i < c.length; i++) {
+  for (let i = 1; i <= p; i++) {
     const d = c[i] - c[i - 1];
     if (d >= 0) g += d; else l -= d;
   }
-  const aL = l / p; if (aL === 0) return 100;
-  return 100 - 100 / (1 + g / p / aL);
-}
-function rsiSeries(c, p = 14) {
-  const out = [];
-  for (let i = 0; i < c.length; i++) {
-    if (i < p) { out.push(null); continue; }
-    out.push(calcRSI(c.slice(0, i + 1), p));
+  let avgG = g / p, avgL = l / p;
+  out[p] = avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL);
+  for (let i = p + 1; i < c.length; i++) {
+    const d = c[i] - c[i - 1];
+    avgG = (avgG * (p - 1) + Math.max(d, 0)) / p;
+    avgL = (avgL * (p - 1) + Math.max(-d, 0)) / p;
+    out[i] = avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL);
   }
   return out;
+}
+function calcRSI(c, p = 14) {
+  const s = rsiSeries(c, p);
+  return s.length ? s[s.length - 1] : null;
 }
 function ema(a, p) {
   if (a.length < p) return null;
@@ -248,8 +256,25 @@ function calcVolatility(c, n = 14) {
   for (let i = c.length - n; i < c.length; i++) sum += Math.abs(c[i] - c[i - 1]);
   return sum / n;
 }
+// Gerçek ATR (Wilder) — fitilleri ve gap'leri de sayar; stop mesafesi için doğru ölçü budur.
+function calcATR(ohlc, p = 14) {
+  if (!ohlc || ohlc.length < p + 1 || typeof ohlc[0] !== "object" || ohlc[0].high == null) return null;
+  const trs = [];
+  for (let i = 1; i < ohlc.length; i++) {
+    const h = ohlc[i].high, l = ohlc[i].low, pc = ohlc[i - 1].close;
+    trs.push(Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc)));
+  }
+  let atr = trs.slice(0, p).reduce((a, b) => a + b, 0) / p;
+  for (let i = p; i < trs.length; i++) atr = (atr * (p - 1) + trs[i]) / p;
+  return atr;
+}
 
-function buildSignal(c) {
+// buildSignal — OHLC dizisi (obje) veya sadece kapanış dizisi (sayı) kabul eder.
+// ÖNEMLİ: Çağıran taraf AÇIK (kapanmamış) mumu atmış olmalı — yoksa sinyal "repaint" eder.
+function buildSignal(input) {
+  if (!input || !input.length) return null;
+  const isOhlc = typeof input[0] === "object";
+  const c = isOhlc ? input.map((d) => d.close) : input;
   const rsi = calcRSI(c), fast = ema(c, 9), slow = ema(c, 21);
   const macd = calcMACD(c), boll = calcBollinger(c);
   if (rsi == null || fast == null || slow == null) return null;
@@ -278,21 +303,74 @@ function buildSignal(c) {
   if (score >= 3) { verdict = "AL"; tone = "buy"; }
   else if (score <= -3) { verdict = "SAT"; tone = "sell"; }
   else { verdict = "BEKLE"; tone = "hold"; }
-  const strength = maxScore ? Math.abs(score) / maxScore : 0;
+  let strength = maxScore ? Math.abs(score) / maxScore : 0;
+  const price = c[c.length - 1];
+
+  // ── ANA TREND FİLTRESİ (EMA200, veri kısaysa EMA100) ──
+  // "Düşen bıçak" koruması: ana trende KARŞI sinyal üretilmez, BEKLE'ye çevrilir.
+  // Aşırı satım "ucuz" demek değildir; düşüş trendinde RSI haftalarca 30 altında kalabilir.
+  const trendP = c.length >= 210 ? 200 : c.length >= 110 ? 100 : null;
+  let trendState = null;
+  if (trendP) {
+    const trendEma = ema(c, trendP);
+    if (trendEma != null) {
+      trendState = price >= trendEma ? "yukarı" : "aşağı";
+      if (trendState === "aşağı" && verdict === "AL") {
+        verdict = "BEKLE"; tone = "hold"; strength *= 0.5;
+        reasons.push(`⛔ Fiyat EMA${trendP} ALTINDA — ana trend aşağı, AL sinyali bastırıldı (düşen bıçak koruması)`);
+      } else if (trendState === "yukarı" && verdict === "SAT") {
+        verdict = "BEKLE"; tone = "hold"; strength *= 0.5;
+        reasons.push(`⛔ Fiyat EMA${trendP} ÜSTÜNDE — ana trend yukarı, SAT sinyali bastırıldı`);
+      } else {
+        reasons.push(`Ana trend (EMA${trendP}): ${trendState}`);
+      }
+    }
+  }
+
+  // ── HACİM TEYİDİ — hacimsiz sinyal yarım sinyaldir ──
+  let volConfirm = null;
+  if (isOhlc && input[input.length - 1].volume != null && input.length >= 21) {
+    const lastVol = input[input.length - 1].volume;
+    const avgVol = input.slice(-21, -1).reduce((a, d) => a + (d.volume || 0), 0) / 20;
+    if (avgVol > 0) {
+      const ratio = lastVol / avgVol;
+      if (verdict !== "BEKLE") {
+        if (ratio >= 1.5) { volConfirm = "güçlü"; strength = Math.min(1, strength + 0.1); reasons.push(`✓ Hacim teyidi var (ortalamanın ${ratio.toFixed(1)}x'i)`); }
+        else if (ratio < 0.8) { volConfirm = "yok"; strength = Math.max(0, strength - 0.15); reasons.push(`⚠ Hacim teyidi YOK (ortalamanın ${(ratio * 100).toFixed(0)}%'i) — sinyal zayıf`); }
+        else { volConfirm = "normal"; reasons.push("Hacim normal seviyede"); }
+      }
+    }
+  }
+
   let confidence = "zayıf";
   if (strength >= 0.66) confidence = "güçlü";
   else if (strength >= 0.33) confidence = "orta";
-  const price = c[c.length - 1];
-  const vol = calcVolatility(c);
-  let stop = null, tp1 = null, tp2 = null, rr = null;
-  if (vol != null && score !== 0) {
+
+  // ── STOP / HEDEF: ATR + yapısal seviye (swing), RR gerçek hesap ──
+  const atr = isOhlc ? calcATR(input) : null;
+  const vol = atr != null ? atr : calcVolatility(c); // ATR yoksa eski ölçüye düş
+  let stop = null, tp1 = null, tp2 = null, rr = null, rr2 = null;
+  if (vol != null && verdict !== "BEKLE" && score !== 0) {
     const dir = score > 0 ? 1 : -1;
-    stop = price - dir * 1.5 * vol;
+    let structStop = null;
+    if (isOhlc && input.length >= 10) {
+      const lastN = input.slice(-10);
+      structStop = dir > 0
+        ? Math.min(...lastN.map((d) => d.low ?? d.close)) - 0.25 * vol   // son swing dibinin biraz altı
+        : Math.max(...lastN.map((d) => d.high ?? d.close)) + 0.25 * vol; // son swing tepesinin biraz üstü
+    }
+    const atrStop = price - dir * 1.5 * vol;
+    // İkisinden GENİŞ olanı seç: stop avcılığından korur; pozisyon boyutu Risk Hesaplayıcı ile küçülür.
+    stop = structStop == null ? atrStop : (dir > 0 ? Math.min(atrStop, structStop) : Math.max(atrStop, structStop));
     tp1 = price + dir * 1.5 * vol;
-    tp2 = price + dir * 3.5 * vol;
-    rr = 2.3; // 1.5 risk : ~3.5 ödül ortalaması
+    tp2 = price + dir * 3 * vol;
+    const riskDist = Math.abs(price - stop);
+    if (riskDist > 0) {
+      rr = Math.abs(tp1 - price) / riskDist;   // TP1'e göre GERÇEK risk/ödül
+      rr2 = Math.abs(tp2 - price) / riskDist;  // TP2'ye göre
+    }
   }
-  return { rsi, verdict, tone, reasons, score, confidence, strength, price, stop, tp1, tp2, rr, dir: Math.sign(score) };
+  return { rsi, verdict, tone, reasons, score, confidence, strength, price, stop, tp1, tp2, rr, rr2, dir: Math.sign(score), trendState, volConfirm, atr };
 }
 
 // ── Binance Futures TÜREV verileri (public, key gerektirmez, hepsi fail-safe) ──
@@ -428,18 +506,51 @@ function analyzeDerivatives(data) {
   return { fundingBias, oiBias, longShortBias, orderBookBias, derivativeScore: score, derivativeRisk, reasons };
 }
 
+// ── BTC filtresi için hafif önbellek (5 dk) — altcoin sinyalleri BTC'den bağımsız değildir ──
+let _btcCache = { t: 0, verdict: null, trendState: null };
+async function getBtcContext() {
+  const now = Date.now();
+  if (now - _btcCache.t < 5 * 60 * 1000) return _btcCache;
+  try {
+    const ohlc = await ohlcBinance("BTC", "4h");
+    const closed = ohlc.slice(0, -1); // açık mumu at
+    const s = buildSignal(closed);
+    _btcCache = { t: now, verdict: s ? s.verdict : null, trendState: s ? s.trendState : null };
+  } catch (e) { _btcCache = { t: now, verdict: null, trendState: null }; }
+  return _btcCache;
+}
+
 async function fetchCoin(base, interval) {
   const { ohlc, ex } = await resolveExchange(base, interval);
   const closes = ohlc.map((d) => d.close);
   const price = closes[closes.length - 1];
   const prev = closes[closes.length - 2];
-  const sig = buildSignal(closes);
+  // REPAINT DÜZELTMESİ: son eleman AÇIK (kapanmamış) mumdur; sinyal yalnızca
+  // KAPANMIŞ mumlardan üretilir. Fiyat/grafik canlı kalır, sinyal kendini silmez.
+  const closedOhlc = ohlc.slice(0, -1);
+  const sig = buildSignal(closedOhlc);
+
+  // ── BTC FİLTRESİ: BTC 4s görünümü negatifken altcoin AL sinyali bastırılır ──
+  if (sig && base !== "BTC") {
+    try {
+      const btc = await getBtcContext();
+      if (btc.verdict === "SAT" && sig.verdict === "AL") {
+        sig.verdict = "BEKLE"; sig.tone = "hold";
+        sig.strength = Math.max(0, sig.strength * 0.5);
+        sig.confidence = sig.strength >= 0.66 ? "güçlü" : sig.strength >= 0.33 ? "orta" : "zayıf";
+        sig.reasons.push("⛔ BTC 4s sinyali SAT — altcoinler BTC düşerken nadiren yükselir, AL bastırıldı");
+      } else if (btc.trendState === "aşağı" && sig.verdict === "AL") {
+        sig.strength = Math.max(0, sig.strength - 0.1);
+        sig.reasons.push("⚠ BTC ana trendi aşağı — altcoin AL sinyaline temkinli yaklaş");
+      }
+    } catch (e) {}
+  }
   let mtf = null;
   try {
     const exObj = EXCHANGES.find((e) => e.id === ex);
     const dirs = await Promise.all(
       MTF.map(async (iv) => {
-        try { const o = await exObj.fn(base, iv); const s = buildSignal(o.map((d) => d.close)); return s ? s.dir : 0; }
+        try { const o = await exObj.fn(base, iv); const s = buildSignal(o.slice(0, -1)); return s ? s.dir : 0; }
         catch (e) { return 0; }
       })
     );
@@ -471,6 +582,103 @@ async function fetchCoin(base, interval) {
   } catch (e) { derivative = null; derivAnalysis = null; }
 
   return { ohlc, closes, price, change: ((price - prev) / prev) * 100, sig, mtf, ex, derivative, derivAnalysis };
+}
+
+// ── SİNYAL GÜNLÜĞÜ ──────────────────────────────────────────
+// Sistemin dürüstlük ölçüsü: her AL/SAT sinyali kaydedilir, 72 saat içinde
+// TP mi STOP mu önce vurdu diye OTOMATİK değerlendirilir. Böylece
+// "isabet oranım gerçekte ne?" sorusunun cevabı tahmin değil, veri olur.
+const JOURNAL_MAX = 200;
+const JOURNAL_DEDUP_HOURS = 12; // aynı coin+yön için 12 saatte bir kayıt
+
+async function loadJournal(uid) {
+  try {
+    const snap = await getDoc(userJournalDoc(uid));
+    if (snap.exists() && Array.isArray(snap.data().items)) return snap.data().items;
+  } catch (e) {}
+  return [];
+}
+async function saveJournal(uid, items) {
+  try { await setDoc(userJournalDoc(uid), { items: items.slice(-JOURNAL_MAX) }); } catch (e) {}
+}
+// Yeni sinyali kaydet (aynı coin+yön kısa sürede tekrarlanırsa atla)
+async function recordJournalSignal(uid, entry) {
+  if (!uid || !entry || !entry.stop || !entry.tp1) return;
+  const items = await loadJournal(uid);
+  const cutoff = Date.now() / 1000 - JOURNAL_DEDUP_HOURS * 3600;
+  const dup = items.some((it) => it.base === entry.base && it.verdict === entry.verdict && it.time > cutoff);
+  if (dup) return;
+  items.push({
+    id: `${entry.base}-${Date.now()}`,
+    base: entry.base, iv: entry.iv, verdict: entry.verdict,
+    price: entry.price, stop: entry.stop, tp1: entry.tp1,
+    time: Math.floor(Date.now() / 1000),
+    status: "bekliyor", resultPct: null, resolvedAt: null,
+  });
+  await saveJournal(uid, items);
+}
+// Bekleyen kayıtları değerlendir: giriş anından itibaren 1s mumlarını yürüt,
+// stop mu tp1 mi ÖNCE vuruldu? İkisi aynı mumda ise KÖTÜMSER say (STOP).
+async function resolveJournal(uid) {
+  const items = await loadJournal(uid);
+  const pending = items.filter((it) => it.status === "bekliyor");
+  if (!pending.length) return items;
+  let changed = false;
+  for (const it of pending) {
+    try {
+      const url = `https://api.binance.com/api/v3/klines?symbol=${it.base}USDT&interval=1h&startTime=${(it.time + 1) * 1000}&limit=100`;
+      const r = await fetch(url);
+      if (!r.ok) continue;
+      const j = await r.json();
+      if (!Array.isArray(j) || !j.length) {
+        // Binance'te yoksa ve 14 gün geçtiyse değerlendirilemez olarak işaretle
+        if (Date.now() / 1000 - it.time > 14 * 86400) { it.status = "VERİ YOK"; it.resolvedAt = Math.floor(Date.now() / 1000); changed = true; }
+        continue;
+      }
+      const long = it.verdict === "AL";
+      let done = false, count = 0;
+      for (const k of j) {
+        const high = +k[2], low = +k[3], close = +k[4];
+        count++;
+        const hitStop = long ? low <= it.stop : high >= it.stop;
+        const hitTp = long ? high >= it.tp1 : low <= it.tp1;
+        if (hitStop) { // aynı mumda ikisi de vurulursa kötümser: STOP
+          it.status = "STOP";
+          it.resultPct = ((long ? it.stop - it.price : it.price - it.stop) / it.price) * 100;
+          it.resolvedAt = Math.floor(+k[0] / 1000); done = true; changed = true; break;
+        }
+        if (hitTp) {
+          it.status = "TP";
+          it.resultPct = ((long ? it.tp1 - it.price : it.price - it.tp1) / it.price) * 100;
+          it.resolvedAt = Math.floor(+k[0] / 1000); done = true; changed = true; break;
+        }
+        if (count >= 72) { // 72 saat: zaman aşımı, kapanışa göre sonuç
+          it.status = "ZAMAN";
+          it.resultPct = ((long ? close - it.price : it.price - close) / it.price) * 100;
+          it.resolvedAt = Math.floor(+k[0] / 1000); done = true; changed = true; break;
+        }
+      }
+      if (!done && j.length < 72 && Date.now() / 1000 - it.time > 4 * 86400) {
+        // 4 günden eski ama veri kısa: son kapanışla kapat
+        const lastClose = +j[j.length - 1][4];
+        it.status = "ZAMAN";
+        it.resultPct = ((it.verdict === "AL" ? lastClose - it.price : it.price - lastClose) / it.price) * 100;
+        it.resolvedAt = Math.floor(Date.now() / 1000); changed = true;
+      }
+    } catch (e) {}
+  }
+  if (changed) await saveJournal(uid, items);
+  return items;
+}
+function journalStats(items) {
+  const resolved = items.filter((it) => it.status === "TP" || it.status === "STOP" || it.status === "ZAMAN");
+  const tp = resolved.filter((it) => it.status === "TP").length;
+  const st = resolved.filter((it) => it.status === "STOP").length;
+  const tm = resolved.filter((it) => it.status === "ZAMAN").length;
+  const decisive = tp + st;
+  const hitRate = decisive ? (tp / decisive) * 100 : null;
+  const avgResult = resolved.length ? resolved.reduce((a, it) => a + (it.resultPct || 0), 0) / resolved.length : null;
+  return { total: items.length, resolvedCount: resolved.length, tp, st, tm, hitRate, avgResult, pending: items.filter((i) => i.status === "bekliyor").length };
 }
 
 const TONE = { buy: "#00e08a", sell: "#ff4d6d", hold: "#f0c040" };
@@ -1544,12 +1752,20 @@ function LeverageSim() {
   const m = parseFloat(margin) || 0;
   const e = parseFloat(entry) || 0;
   const position = m * lev;                 // pozisyon büyüklüğü
-  const liqPct = 100 / lev;                 // yaklaşık likidasyon yüzdesi
+  // GERÇEKÇİ likidasyon: teorik 100/lev'den DAHA YAKINDIR.
+  // Bakım teminatı (maintenance margin, ~%0.5) + giriş/likidasyon ücretleri (~%0.1) düşülür.
+  const MMR = 0.5, FEES = 0.1;              // yüzde puan (küçük pozisyonlar için tipik)
+  const theoPct = 100 / lev;                // teorik (iyimser) yüzde
+  const liqPct = Math.max(0.1, theoPct - MMR - FEES); // gerçekçi yüzde
   const liqLong = e ? e * (1 - liqPct / 100) : 0;  // long likidasyon fiyatı
   const liqShort = e ? e * (1 + liqPct / 100) : 0; // short likidasyon fiyatı
   // örnek: %5 ters hareket ne kaybettirir
   const lossOn5 = m * lev * 0.05;
   const lossPctOnMargin5 = lev * 5; // teminata oranla
+  // Funding maliyeti: pozisyon taşımanın görünmez bedeli (tipik %0.01 / 8 saat varsayımı)
+  const fundingDaily = position * 0.0003;   // günde 3 x %0.01
+  const funding30d = fundingDaily * 30;
+  const funding30dPctOfMargin = m > 0 ? (funding30d / m) * 100 : 0;
 
   const sevColor = lev >= 25 ? "#ff4d6d" : lev >= 10 ? "#f0a030" : lev >= 5 ? "#f0c040" : "#00e08a";
 
@@ -1584,6 +1800,14 @@ function LeverageSim() {
           <span style={RS.resKey}>Likidasyon ≈ (ters hareket)</span>
           <span style={{ ...RS.resVal, color: sevColor }}>%{liqPct.toFixed(1)} → paran biter</span>
         </div>
+        <div style={RS.resRow}>
+          <span style={RS.resKey}>Teorik %{theoPct.toFixed(1)} ama gerçekte</span>
+          <span style={{ ...RS.resVal, color: sevColor }}>bakım teminatı + ücretlerle DAHA YAKIN</span>
+        </div>
+        <div style={RS.resRow}>
+          <span style={RS.resKey}>Funding maliyeti (tipik, 30 gün)</span>
+          <span style={RS.resVal}>≈ ${funding30d.toFixed(2)} (teminatın %{funding30dPctOfMargin.toFixed(1)}'i)</span>
+        </div>
         {e > 0 && (<>
           <div style={RS.resRow}><span style={RS.resKey}>Long likidasyon fiyatı</span><span style={{ ...RS.resVal, color: "#ff4d6d" }}>{fmtPrice(liqLong)}</span></div>
           <div style={RS.resRow}><span style={RS.resKey}>Short likidasyon fiyatı</span><span style={{ ...RS.resVal, color: "#ff4d6d" }}>{fmtPrice(liqShort)}</span></div>
@@ -1602,9 +1826,91 @@ function LeverageSim() {
           : `${lev}x'te fiyat %${liqPct.toFixed(1)} ters giderse likide olursun.`}
       </div>
       <div style={RS.hint}>
-        Bu bir öğrenme/gösterim aracıdır, işlem önerisi değildir. Likidasyon yüzdesi yaklaşıktır
-        (borsa ücretleri ve teminat türüne göre biraz değişir). Kaldıraçlı işlem, yeni başlayanların
-        en hızlı para kaybettiği yoldur; çoğu kişi uzun vadede kaybeder.
+        Bu bir öğrenme/gösterim aracıdır, işlem önerisi değildir. Buradaki likidasyon, bakım teminatı
+        (%{MMR}) ve ücretler (%{FEES}) düşülerek hesaplanır; yine de yaklaşıktır ve borsaya, pozisyon
+        büyüklüğüne göre değişir — gerçek likidasyon her zaman teorik değerden DAHA YAKINDIR. Funding,
+        pozisyon taşımanın sürekli maliyetidir ve aşırı ısınmış piyasada çok daha yüksek olabilir.
+        Kaldıraçlı işlem, yeni başlayanların en hızlı para kaybettiği yoldur; çoğu kişi uzun vadede kaybeder.
+      </div>
+    </div>
+  );
+}
+
+const J_COLOR = { TP: "#00e08a", STOP: "#ff4d6d", ZAMAN: "#f0c040", "bekliyor": "var(--text3)", "VERİ YOK": "var(--text4)" };
+function SignalJournal({ user }) {
+  const [items, setItems] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const refresh = useCallback(async () => {
+    if (!user) return;
+    setBusy(true);
+    try { setItems(await resolveJournal(user.uid)); } // önce değerlendir, sonra göster
+    catch (e) { setItems(await loadJournal(user.uid)); }
+    finally { setBusy(false); }
+  }, [user]);
+
+  useEffect(() => { refresh(); }, [refresh]);
+
+  const stats = items ? journalStats(items) : null;
+  const recent = items ? items.slice().reverse().slice(0, 30) : [];
+  const fmtT = (t) => new Date(t * 1000).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+  return (
+    <div style={S.card}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div style={S.cardHead}>SİNYAL GÜNLÜĞÜ — SİSTEM KENDİNİ ÖLÇÜYOR</div>
+        <button className="chip" onClick={refresh} disabled={busy} style={{ ...S.addBtn, opacity: busy ? 0.6 : 1 }}>
+          {busy ? "…" : "Yenile"}
+        </button>
+      </div>
+
+      {items === null && <div style={S.muted}>Yükleniyor…</div>}
+
+      {stats && stats.total === 0 && (
+        <div style={{ ...S.muted, marginTop: 8 }}>
+          Henüz kayıt yok. İzleme listendeki bir coin AL veya SAT sinyaline döndüğünde buraya otomatik
+          kaydedilir ve 72 saat içinde hedef mi stop mu önce vuruldu diye değerlendirilir.
+        </div>
+      )}
+
+      {stats && stats.total > 0 && (
+        <>
+          <div style={S.riskStats}>
+            <div style={S.riskStat}><span style={S.riskStatKey}>İsabet oranı (TP / TP+STOP)</span>
+              <span style={{ ...S.riskStatVal, color: stats.hitRate == null ? "var(--text3)" : stats.hitRate >= 50 ? "#00e08a" : "#ff4d6d" }}>
+                {stats.hitRate == null ? "henüz yok" : `%${stats.hitRate.toFixed(0)}`}
+              </span></div>
+            <div style={S.riskStat}><span style={S.riskStatKey}>Ort. sonuç</span>
+              <span style={{ ...S.riskStatVal, color: stats.avgResult == null ? "var(--text3)" : stats.avgResult >= 0 ? "#00e08a" : "#ff4d6d" }}>
+                {stats.avgResult == null ? "—" : `${stats.avgResult >= 0 ? "+" : ""}${stats.avgResult.toFixed(2)}%`}
+              </span></div>
+            <div style={S.riskStat}><span style={S.riskStatKey}>TP / STOP / Zaman</span>
+              <span style={S.riskStatVal}>{stats.tp} / {stats.st} / {stats.tm}</span></div>
+            <div style={S.riskStat}><span style={S.riskStatKey}>Bekleyen</span><span style={S.riskStatVal}>{stats.pending}</span></div>
+          </div>
+
+          <div style={{ marginTop: 12 }}>
+            {recent.map((it) => (
+              <div key={it.id} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "6px 0",
+                borderBottom: "1px solid var(--border1)", fontSize: 12.5 }}>
+                <span style={{ color: "var(--text1)", fontWeight: 600, minWidth: 62 }}>{it.base}
+                  <span style={{ color: it.verdict === "AL" ? "#00e08a" : "#ff4d6d", marginLeft: 6 }}>{it.verdict}</span></span>
+                <span style={{ color: "var(--text3)" }}>{fmtT(it.time)} · {it.iv}</span>
+                <span style={{ color: J_COLOR[it.status] || "var(--text2)", fontWeight: 700, minWidth: 90, textAlign: "right" }}>
+                  {it.status}{it.resultPct != null ? ` (${it.resultPct >= 0 ? "+" : ""}${it.resultPct.toFixed(1)}%)` : ""}
+                </span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      <div style={{ ...S.muted, marginTop: 12, fontSize: 10.5 }}>
+        Değerlendirme kuralı: sinyalden itibaren 1 saatlik mumlar taranır; hedef (TP1) mi stop mu ÖNCE
+        vurulduğuna bakılır. İkisi aynı mumda vurulursa kötümser sayılır (STOP). 72 saatte hiçbiri
+        vurulmazsa "ZAMAN" olarak kapanışa göre yazılır. Bu isabet oranı sistemin GERÇEK karnesidir —
+        %50-60 arası bir isabet bile ancak iyi risk yönetimiyle para kazandırır. Oran düşükse sinyallere
+        güvenme; oran yüksek görünse bile en az 30-50 çözülmüş kayıt olmadan istatistik anlamlı değildir.
       </div>
     </div>
   );
@@ -1839,13 +2145,20 @@ export default function App() {
           }
           if (d.newsRisk) extra += `\nHaber riski: ${d.newsRisk.level}`;
           sendTelegram(`🔔 ${base}/USDT → ${d.sig.verdict}\nGüven: %${conf}\nFiyat: ${fmtPrice(d.price)}\nZaman uyumu: ${d.mtf ? d.mtf.align : "—"}${extra}\n\n(Bu bir bilgilendirmedir, yatırım tavsiyesi değildir.)`);
+          // Sinyal günlüğüne kaydet — sistemin isabet oranı böyle ölçülür
+          if (user && (d.sig.verdict === "AL" || d.sig.verdict === "SAT")) {
+            recordJournalSignal(user.uid, {
+              base, iv: interval.v, verdict: d.sig.verdict,
+              price: d.sig.price, stop: d.sig.stop, tp1: d.sig.tp1,
+            }).catch(() => {});
+          }
         }
         prevVerdicts.current[base] = d.sig.verdict;
       }
     });
     setRows(results);
     setLastUpdate(new Date());
-  }, [watch, interval, soundOn]);
+  }, [watch, interval, soundOn, user]);
 
   useEffect(() => {
     loadAll();
@@ -2156,13 +2469,15 @@ export default function App() {
               {/* Basit fiyat grafiği (sparkline) */}
               <Sparkline closes={sel.closes} up={sel.change >= 0} />
 
-              {sel.sig.dir !== 0 && (
+              {sel.sig.stop != null && (
                 <div style={S.tpGrid}>
                   <div style={S.tpCell}><div style={S.tpKey}>Giriş</div><div style={S.tpVal}>{fmtPrice(sel.sig.price)}</div></div>
-                  <div style={S.tpCell}><div style={S.tpKey}>Stop-Loss</div><div style={{ ...S.tpVal, color: "#ff4d6d" }}>{fmtPrice(sel.sig.stop)}</div></div>
+                  <div style={S.tpCell}><div style={S.tpKey}>Stop-Loss (ATR+swing)</div><div style={{ ...S.tpVal, color: "#ff4d6d" }}>{fmtPrice(sel.sig.stop)}</div></div>
                   <div style={S.tpCell}><div style={S.tpKey}>Hedef 1</div><div style={{ ...S.tpVal, color: "#00e08a" }}>{fmtPrice(sel.sig.tp1)}</div></div>
                   <div style={S.tpCell}><div style={S.tpKey}>Hedef 2</div><div style={{ ...S.tpVal, color: "#00e08a" }}>{fmtPrice(sel.sig.tp2)}</div></div>
-                  <div style={S.tpCell}><div style={S.tpKey}>Risk/Ödül</div><div style={S.tpVal}>1 : {sel.sig.rr}</div></div>
+                  <div style={S.tpCell}><div style={S.tpKey}>R/Ö (TP1 · TP2)</div><div style={S.tpVal}>
+                    {sel.sig.rr != null ? `1:${sel.sig.rr.toFixed(1)}` : "—"}{sel.sig.rr2 != null ? ` · 1:${sel.sig.rr2.toFixed(1)}` : ""}
+                  </div></div>
                 </div>
               )}
 
@@ -2293,6 +2608,9 @@ export default function App() {
           </>)}
           {tab === "araclar" && subtab === "hesap" && (<>
         <RiskCalc />
+          </>)}
+          {tab === "araclar" && subtab === "gunluk" && (<>
+        <SignalJournal user={user} />
           </>)}
           {tab === "araclar" && subtab === "kaldirac" && (<>
         <LeverageSim />
