@@ -858,12 +858,22 @@ function beep(tone) {
 }
 
 // Basit düz çizgi fiyat grafiği
-// Coin amblemi: gerçek logoyu dener, bulamazsa harf dairesine düşer
+// Coin amblemi: birden fazla ikon kaynağını SIRAYLA dener, hepsi başarısızsa
+// harf dairesine düşer. (coincap CDN'i artık sık sık çalışmıyor — tek kaynağa güvenilmez.)
+// Uygulama logosu — koda gömülü (dosya yoluna bağımlı değil, her ortamda çalışır)
+const APP_LOGO = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAABLW0lEQVR42u29d5glV3nn/3lPVd3QeaJGM6MsjVACSSAJIYECEggTLHKwScYGzK4NJngdsI3txYuNf8CCDdiLTcZEIQECRBACgUBIBAWU0+TcuW+oqnPe3x+nbt2qe2/39IzEPrte9fP0Mz3dN9St8543fL/f9z0CKI9+/T/7ZQ7mwfLo/fp/2wB+Ha7iUaP6v8gAfh2L/n9b/PnPZrDyv3sNRB7d80t6WdX/XAbQWXD1n+7RFT6I+/a/45792gxARPqsOYoiavUhqvUhorBCEEaEYYQYGfDczN1K/++7lyx9gST/s2QfLv9ZSsYohWd0LlOyN+xct+JAe9930C0TVB3OuUXCnCCS7W7VfHFVFZumJEkbay1xq0G71SRJkgPey/9jDaD3YscnVrBqzTrqwxOElSpOlSSxpGmCTROc086d74+xhd+rqv+vgpYMQBC/SqXN4m84INpd/I4BlN+SsgV03kT9+2j5M0lmWaqKOld4IUWdDkgYNDNmyV5PS0YoIhgjBEGAMQYj4NKE5sIcM9P7mJud+bUawiNnAPkdhyAwrD38SFauWY8JIxoLC8zOztBqNkiTJNsp3Ruq+c/d19FFLrL4+KLJ5MYhhf3dWegez9FZxEHXX7zBIqCu+0LSe7tUUZEeT9ProXTR2N41iuy5IoRhRKVaZWhohKGhYdSlzEzuZv/eXVhrH/lleyReqWiZa9dtZPW6I2jFKdOT+2gszONcijEBIh03LD05goL6m+H/m92Ywu6SktPuX7+ic5bsGfnzctvsrpLQ+wQBHMUlFIoGIT3vqXm4yUNH51073mLR/KdwtZqbSB4ifHhwGBNQqw8zNjpOtVphenIX+3ZvzzzYI+MNHjFTGh0b5/AjN5Gkjv37d9NuNrx7E5Pf9O6NkDwW5lt3OcVWx8sUnqIH+lAifRajqrm36X33vqxCXc+OLYaMQRegi3wGLb839Bhm4d6gpY3lnKNaqzOxcjWhgb07tzA/N/N/jgdYf8QxjK9ez55du5ifm/Ix1xgW3bJZHBcxxchR+rnz+P599/BAKy0kASLdV+/alQ4wRe1PFwq7uOwjtPSBy95Ae5LYkhX0eQakm8mq+ufWh0ZYsXIVjbn97Nm59WEv4sMyACPCMSecikQ1dmzfgk0TjJhipC1ZueS3039QkcKuWmLBpHdvLoElaGERVKU/5+/cVBFUTJZGZsmZZklf4YpKS9yzeKXcZFBcKlQYAxe4z+Vozy/6qxynijEBq9cchmjK9s33lqqP/20GYIzhmBNOpZ069uzagTHSk6BJIWsf7M67N613JxW8Yc/yD9o4pVhLuZTLFx2DGkgR1AZgqhAESGBQG0PagkCJAFGHqDci6SyMan/VUCgdy7/WxVAeVDJjGQiJap/1F29D0TuqOlasWEulYtix+d5CgvjrNoBs1x5zwqk0Wgn79+0mCIJ+Ky+UO+XMu5ylF91cXwgduNOlJ6vOauwSYNC5eeJ/bww2CnFuiNrqY9l43hNZeeYpVA8bQ0ODTk4yd/sdbP3JjUw9eDfYNpFziEu7HiH3DgW3PvBWaikB7fyvu5iFIKOFPKSQV0h+C3XJxNs5y+j4Kuq1iB2b7/El9a/TADpJyVHHnEhCwN7dOwhMUMhftOzSiwmbyIAbRiE57DOXMg6AIiqoGZQzZgut3ecogpoADQOsVgiGj+bEZz2PNb/7HHacsJ49Ao2KT/6HDaw1cPT23TQ+ewW3fO6zzG/dTGAtxllwDum42c7iF1y29LhrHZQYFu1eyYEhKYFEvckqiGjpVvYmTc45xiZWUgmEndseOOjqYNkG0Hnhtes2UB1eya6d2zBFBE8ZkMmVEI8DXMLyqgHty9ylXPplsZ0gIDURmMM54vzf4IjXPp+955zIffPO/72aPb2C/zkE0nmOr1Z53L0P8uBHPsbPv/JVmJwiBEhTxLqyR8ihqG4Z2DHkHBcolHn0PLYU7TsAV+Zh80R5kdvbMZ5OOFi1eh1Ja479e3celBEsywA6rqxeH+awI45n187tqLPL4MbydG/Aeg9I0IoXVKqve6+4UNtLnsb5hTUBNoxAVzB+1BM44TUvofX8C7jXGdqzQB3MXbcj3/0q7p7bob2AnHQS8qxn4J7yRDRICWybx4uw8fqbueVjn+T+718P8y0iBU0TxOExA+1ikaXdrwM/UfkjKOXQd4AUuL+czPxcvrGEVWvWMb13K83GwgDA7GEaAALrjzyBuYUGrcb8AFZPCgve+39ZpBqU3DFo7hfpS7AGYWjacf0qqHh3TxDgZIRoxckc95vPZ/TVz+S+w0aZ2pVCPcRM7YdP/BP66Y/A5O7sEq3/t16DF78Q3vYm9KTjwM2wylQ4u9GGK7/BjR//NJO334tJFGMdWOuxDC2Uf9qbzS+eDC7GBEr+ubQHFmcJPsJzEdXaEKOjI+ze9sCymcUAeMeBWSllbGIVYXWY2enJDNzpzVC7C5gDa7poDtcT7OhnfnoeWyR1NHf3JovzES6ooeFRbLjgxRz7129m6rnncVcrpNU0mFCQr30e/fP/Al//MmgKlQgCg0YRhBUwgtx8M3z5KiRNMY89mUZVuc/NwBmnc8ElT2a8ErBtxxbsXAMxQY7elUxUtMendW9GL1pZDu6FjywHQDYGGIKIkKYJUbVGaAztVnPJcvmgPIAxhsM2HsfM7Cxpu9XzwkvXrdrlRPJd21fWMChJLGb2Xey2s/iKj/MurIKbYOL4cznuda9k7ulP4P6WYGdAhoA7boZ/eQ98/5soqS/9bIIWEb6O4wkD/w6tBTjjNOTtb0IufyqWWYgbPKmyho2/vIdb/+1j3PWdH8H+FqEDtQ6xWqpkpOD7SgmeLlL7L2slBuQYPXctiCJGRkbZv2tL6TMemgFkGcfI6AS10ZXMTO4rI3y9Xq2XY+lxAyqDcotiAkeJ5eunVASXxXkNQ1RHqa44haNf8lIqv3Upm0eHmd3jYMhgdu9EP/ZB+PIn0fl9UI3ApkjG8knPzgMF40sMDQIkjSEUeNZFyJ//LvrYE1GdZpSQC3Wc4Fs/4IZ/+xR7brobWVCMUx8WnIIr5Aa9CfGy47wsGjZKBFJvQqnK8NgEaWuehbnpAy/xcuxu1bojaTbbJO1mAXSRkrvSHi5WStc9CPmQQfxvacdryRMYD+iEEU6qUDma9RddzurXPo/dJ6xn924HGAwJevV/wL9/ALbcjVZDwPrFyTEKV3BihVtgAlCHqkMC4wNkqwmrxuA1z0fe/ELc6lFIZjkmWsFTZoQdn7uS6z5zBcm9+whiA9Z6j+C6paJoAQFV7dm1MpA9LP6qA1+XkdQy/FwsvcOoytBQnck92x5+CIiiCmOr1jM7MzX4Cb1l3wFfXrrlXA5594Cv0vUCrvO7MMSZCrCWFSddyNrffSkLl5zO9mnQee/u5eYfov/6j+hN34dIIRBIk5zV8y9rCnh9qSiHIPTkj7MZeqhIGKBYpNVGTz4S+ZOXY152IdYkkDQ5N9rIpvt3cesnP8svrroOdrYIUoOmGX6gmSHoILh3EUBwIDE0GFXtjyb+QaPjK5if3kMStw/VAPyfRsZXEURDLMxN9xA82ifa6FVbDObFigCQlAvc3O1LF9wxAS6KwI1TX3M6R7z0JZgXXcrmMKK5x8GowezYgn78/fDVz6LtWaiFYFO/6zPSp5hh59BulszmtZuYjP3LPoOIL3cFqAQQx4imcNlZmD9/KXrOY3BumhGpcYkcxsSPbuPb//Zptv/wdpgWAqveEFR96VhAE/s5ATmg/EtykEkWpy8F1Dnqw6Ng28zPTi25zAf0ACvWbKAdp8StRm4AOoAUKV5Ijo8Ji5YBpbiflXLdXMGAZHHeVZGhE9l4yXOYeM1z2XHEWvZvSyEMMbTh6k+iH/9n2HEfWg2yHezKO6f4MQfcaO1g/ibwiZM6H+qMQTuhQwQJxHuVVhNGq8grn4Z523NxG8Zw6TTHhKs4vzHK7Fe/x7c+8QWat+7CtAJIHXRAJFdMFBdL9H1UL0LCcsBtLCUDiCpVatUK0/t3HXoIEBHGV62n0VjAOduFeQc8q5Tg9mroBpR+/ummkN1nHkC8u1dTAbeeladewrrXv5SZcx7D9n0O2gZTA73xu/Cx98ItP4LQgRHUJgUPpP3qHHVQGcq8Q5yjit1yJ8h2qe3HHDrZiAChQUKBRgOOX4d5y28irziPpBpjkphzo6M5fts8d376y/z0S9fClhZBGqBpCraLF0hBVtAN/ZrjQ7KEZ+iDz/OKQFAcIobh4RFmJ3cvWQ0saQBhGDIycRjz83MF3LuTzAjLMMsety/0kq3dhTcQhGgYgZ2gvuFcjnjxC7HPfQrbbEh7LzAEZvt98OkPoN/6EsQzaCXwC5rV45pl86Ja1PV0b3JYAWfBpSUNoKoiQej/VdvH+IsYwPlk1xiIWxCGSCWApA3nn0j4V88jvGATTaYYcRGXmGMZ+emD/OBjn2PL926DfRA4cNYitmAE2hvcJWcidRAolyuVpGQAvQ8eHh2jMbufNIkPzQCiSo36yAoWFuZz7r5Ygw6ANRZHfqQb37sUiuSkjYQRqkPI0Mkc/vQXMvKqZ7Fn1RjT2x1UDCaZR6/8d/jCh9H9W6BaAZciLi2of9STNpVhcAnYpJD0ZTvDVFH1BlCikZ1DhsYgjdGkBZlWgEyeJWGYGRm4NOaU51+MTVLu+tr1mHoFbbdhNEJedDbmrU/FHLuSOJ3myHAtF7XXMXXNT7n241cwf9NWTDOC1OXVQueGSi8jqrp4+NQub5B7WymHkfrQCO3GLEncOjQkMAgjgrCCTeLBqFKOoCzmDaQnHygYQRbnCUMIasBRrDjjBWz8b39E83kXsGU2orVPkLogN14D//Am+Oan0HTOX7VLM1ftBtwj7eYBxUvTrApQ7ctfRQCnqEvLjGSvgQcGkpgT3v4SzIZxdn71J0gUelQyVbjxAfSrtyI4otOPZDZqcptuY/jkY7js4qdSGQ3YsmszOp8QEHrpOV0CiKK3KiT2y00Ui3R8EEY4m+BsemgGEEZVJIhI03igNCtnvXNfVa7fu1xZIb5jPIpnQjSqgFtN9fCLWP/aP6TyB7/FtuFVzG1Rv+t33wv/8pfwsb9H9z4IERlH7wqLLyX5mJSkWV3atV/U4PIdnSeKzv/OGPFNc5nsO/+7gSAySOpY+bTTaS4sMPnd25AoxMUJOIFqhMy2cF+/A/eD+4nWryLatIpt7OSB2jQnnnsOFzzxicyaafbv3A5tIcBkhqA9i94vrhmMKvV6Yh/2TBCCWmyaHLoBmCD0Ui/TS/YMwPONdJ2UFuBbKcR5CaFSQRnF1B/Pmmf/HqN/8gYmTzmR/ZsdLjVIOo9c8UH4wH9Db78egtTfEeey3aEQ1n1VogoS+Pjd4SKiGmLCrlGawMdwBQkredYsxkAQ+etyDhkaxoQhrt0Ca5FqrYtwRiESgLMtNHGseNYTsFj2X/0ztBIglSokFnHqpWbVCN08ib3iFtz9+6g/ZgNuTZ077YMsHBbxxAsv5Ljjj2bH1Daa+6cQG2ZVqfaDhkukW/3km+RbbjkGsGQOUK0PE1SGvMLXSBmIUHoaOjJWrkgGFRA8xSBhiEodOJLxM5/Jqle/gNmTj2bfVgvtAKkBN38NPvc/4b6bIVKv87dpoU7PsqdoOMP0U0QC74LVIWrRsAbO+vygoOdXZ5GohlofPsSYPCSoSwhGJ3CtBhvPOJHK2DD3X3tjF2qtVtCkxYWvfj4bTjuetReezmRjHr3+Prbc/QDXfeIKjFWczbyGKgSggSDtGA4fofKGsxn5r48nGXUkSZNTo2N5/P5V3Pml7/KD//gmem+DoBXgUgtpZuiuG9VEe7yv0lMBlDRjRNUaLm0TtxYO0QBqw5jKkMcAsmQqB5sWgXCLMgm/4zN3H1YgXkF141NY/bKXYZ92DvtmhHQvyCiw5Q74/Hvgxq+h2oRIvAgD2+/CpR8+7ZZMDhWPBxSp1VyilYM/tqtLJNu1UYA2Fzjj/W+mtmaUH7/0r5H6kAdzIoMkCc+49j0snH8STidpY5mQ9Zgv3MA3X/RnSL0Ose36yWzFJPR0LYklOOtwan/yRKqXH0ubFiO2wjnBJlbf3eCHH7+Se67+GewUTAouzZLE7FsKpV8n+evUOCK9KYBSqdZxaYu41VjUAMJla4fU5WCNFhoaclVKx/EIWZwX7+6jCNVRTPVUVj/7BdRedhn76uM07k6hFiJ2Gv3M/4JvfRSZ3YZWjC/TEjege6eQeJrIL7Lash4QyYw1y961q9DT3ItoDrJ3PJVIF8GcTRrMN11PlFNwys6ZfcylO5C0haplMmozkcxAaLqdQoXXRfHJoQhSq2B/sYeF37qK+DnHM/rn52NPrfIddxOHn7iSC//7Kznj4ifxrY98gamfbkdmIyR1/vlFeFi7Yo+877DnUpf7tWwD0B7uOhfLSm/Wn7n7IERNDdxRjJ71HCZe+QIWjjuKLQ85aINUQrjxq3Dl+2HzzRCBRkAaZy+cIrUV/v9pg3yUgXpjJKwjtuXdeV6eZkRPVEfTNqTtAsIoftdXav41kzRn/xBBbUpwxHrctgTihEp9AgkMYgyqCVIb9gsc4IWk1m9ME0JSDfqEsEWeAwR1Do0zkkkg+eI9TH1/K9XfOZXRPzqd2VUNvpRez8mXHMfLHv82fvXl6/j+R6/B3dvAxBEa27xNrVsxdON+xzhKbLPqAY0hXM7SqxakRzqAySsYgmKQKELdGNW1T2HiFa/GXnguO/YJ9lZFRg3s/BVc+T70l18HbXjixiVdHD7bqZos+OSs02vQ8axG0LThd3iuESi4xqSVu/g+utfF3p8aKevPKgF2706I29gqtNoN1Do0bUEUoHGMpJamWhokCP51hIigsQCphSgCW7xXWtAJZvfJ+rhualWYt7T+/qckX7+fkbc+nqGXHM9dPMRDo5s543fO4NXnncYPP3o193zxZsxkBU1slgJ1KpwOqlgGvHQAV7BYrA+XJ0BggFSjCOx03L9Bogqq6xg7+yWMv+V32WdW0rzVQUWQdBq+8BH0e59A5rd5QaaNEeu6nbNSQLicLSCPZekUWvybFggm7z1K4rxCMS2t2D8u8C4dFAkCNI258LW/zbFPPhvz2MNJjHLxfxzP9p/fztff+xEkDBFV2prQIgYSFIsholKCjn2XsEiPgeUFSYALFJe0wIKM1rB3zzDzmm/T/NzdjL39CchZa/ih+znrN63iKe98KRsfczTXvufLmO0Gbdtut7EW0yEtUOfdEK26dFQID+j2O/j3YrxFDqcaj+GnE4xd+Gpqf/IGtt5vYBqkLnDTlfCNf0a3/wIih4YW0sTj7x2XZnz89oSMQjTiFzpt+d1rAk/VqoWw7v/mki5zp+p3dzjkgSLb9n8LjKd1Ww02vObpVEZHeOD9VyCVyHuCwEAjIb3kVG5+9img+3FA9fhTmVgn8D5BowBpG5piiUmBFCcWIcaEDgnCnD+hEqFJQqcLRBAIDYrFSYtwZZUTLj6XNWs3cv2/fQXUIKEh/uYW9v14B8Ovegwjbz6NmXXzXGGv49JXncvT6yHX/OVnMbsjnDo00xuoLlYi6rLEHuGB1cCUQ0CpUu22gakRcHWi4y8jeNPvsOcugbYgsw/Ax94Fv/oaShMqWVmXAzlhl7zJ0EH/P+dreeeTT8maTLt0cdBN6uj0+WXAUFDx4cH4ZFSM8Qut0HjSsbQjD+tSibLnWxDDTGOOGbsPSRoIwnzoaM9NeW4h9OVsg4SExBsADkgRScuy9cIsAi9TV0hajB+7iiOfexYTl5/GwrkbGb8zwfzbVVir/nYEIcwrC++5jdbXNrPirx/P2AuP5tr2DVz84rN47P3nc+sHrse4Sj68on97l2n6A8kCw2Vlf8pAaldzjF38xctRmNe8mqn9w9AA2fVL+F+vg8l70Qoem0+tj/V5nExzN66o37kddx7PZESJQ6Wn9SltZDmD66mNFdozBcJEUauYoIIYsDMNdKyKEQs2xbXbPoNPEmIbkwaCpg6DQAiJpGBTtNVG4oTYtklJEDq6wpA0bmZGHYJ1PgGVbhu6VIRT/+ol1H/3CWwbn+Nu2Y9jC/tv2IKdi5GwiiYWbMZnVCPsgwvse9V12L1nM/6GE7nB/ZLzf+c87rvuVzRvnCl0VHFQyuM+vecS9E3eqOA/iJYNQgtCPxFIqoRnnIc9+hTYpkg8CZ98Kzp1Dxo533unaW9B280dcost7B48wNPZ5Z3H+g9v8qENXRo08xQi5eaCKMDFLZy1zJs2s0kDZx0uaSBh4MOLQBNHE0sLS4uUNikN0tJOsyQoMc4lqCYoCWnROItNMArqFK1E3LeqyY0f+jw7/uka7FybobYyd9d2v+jFnewEjRVRg0jA1J/dRPuHe3AGHlo3zaZnPhatJD4RllJnysDwfUhVwKLaEe3tXcouwgikw+gTzsbtN/5Vv/cpdMfPswy/C+WWfJIqEtXBJajzDJyW/lbxf0t7MnrFL5q6cidCJyPKeX31YcCmHH/xuRz+mOPRM89CXYr5/ZczNbWX27/83YyJhFSFNhawmTkliCaeww9834GmbTRtI2nbb5E0c/EYPyJmQNsajZjG71wFG6rUf/pyks/ciXvGSTTv3e03UC+167Lizgg0HFPvvZ3Dnvhkdgb7OPK8dciqGrrTlVss6Y7R0UL2d6DmkGWEAO2hpOhX+SrI0ArchuPRBphWA/3FV8DYLozbWz12BiXZdubK+1EftXF/lqNa1vTlCY9B06w0M1GBdQTSlPrvP5t9l19Ew+0mECF6ylkE19+EXPHt/HM0aBPTyko8ARIs7S4vaC3UMz7BtFAshBFaiX1MlgEdQZLlR3VD5SuX07pxC/rFuzG/dSrxLXuy0nSA4TjQ1EEY0L5pL8nd0+gpQ8RHRQytH2Vh+2ReHot2AKEyK7CcxpDwgFVgLqPuTQIl1+7hBOpDEE5AAkxvgf0P4gFtV9DgFRWs2eu5lAFTGvK/SdZS3ScuyeJsjkTahMM2HosJQnZuuc+Xdoj3TsCOuf3M2q2YZAFFSaM5VrZnSrB2M21jSTxWIIIQkhH2aCv2r/XBn8FX7oHLj4FmilyzGblv2jeZWFfW7xl8+bvQxrz3SdhVITzje7BmBPvBX6I7suYNt4gPdnjDnmwT3zrJ0CmjzI20CFZFZQIwb0zWEvi0nLGWB4cELqpZF+8iE0+ZusYMxHM+TrsUCapAVr5hCs93EFS7FUGHRTIZVh/WvCjTZYQP2h3dVhlGbezduYnQNObok89EUHZuvR8JqqhtZdl+iFRDoiDEpf5uRUFAFIZoaDx4EwakNQO0URcjYnC0ERujxvjcIoywX7nLL/CmYWQ2QT/4M/95osjv5A5cLkDVIO0Y87oTkdediD3/qzDtYHqO9L/9BKJokTyu0EqvCinYmRaOhNSIx0/6nqWF7qzlY8FLl4EDOk8G6BczVxeA8zmlp9pTRLLdawyq3TYQFcluFkhQAbU+FHQUvB1BuIl8bO1UDRKAzaDisO7L1MyDSBDRaCxgRJAOVZxan0jWIhZCSEgQ0iyAWObSFozUIHYQhlhtg7a8KkgVahbnMgyiw0TWKkiaZiHK6wM1ijLuIrtXRpCaoLMtzKtOIPrwRbR/82r05/uRoQrE1svJXHmiSXHxJCspixNnLAlOAorodj9JdnADHw4MBMmSQq8u6dG5KudVqb50y0q0tNnTrVoYgpTMZ/o3LZWaingvUswHOoYmgjb25o907QSwOOdwatF4FitBVpoCs02SRgNHjGqSE1aptmFyARmpoq02tBo+oMaxl5QPGzAKaYp2tAfqy0QqBqqZ4jfQbm4SGggVnWsT/sGpmHc/ifgV18JXtiL1CtpKu70RvYV8AbsvTRPM+A9BsZrgCsijLCELWY4pHDAEDB7Opn3Ub+n9bE+S1gFtCuM/c4MQKQ1/1CLFa6Ic+TNRFVGLddnrmNCzhmpZvf4ohkeGWLF6LWFgOOL4U2i12+zdsTmvdK0kuXvP0wgS/4Y2u45GCybnkLmmJ6bmAnRyruSVc13+vVMw3yWiCIxvJYsTZDgkePf58NsnYl9+Le4L9yFDFbTt+uQ02ovYCf0AjxctoqRliFm1NEBPl1HLLWoAB+4gO1CxKD0DsrpgtBjpwtVluirLZF0ZbSo20AcBxC2OfcwTmFh1GDd/70okqHj+PjBoEnPCY89hzZGbaC7MYgLDaRc+l9l929m79X5EgywxsjjiDB72b+Jc2+sAUwdBiLzj2/DX34Y/eiKypgZ//n20nXpFUYZOY52/pvf+IlPO+jlDpA6NE4JLNyLvOhuqEfaiK9GfebevLZt5eePLxsyIJZ842ls9lKswdc6joyp9JtTL+Ciw3Lnm4ZL2omXYl16tX29bt1skbexg+x0FQWnHu35hZ4fdUptXHyYIMVG1pE/ofDUaC+za/hBp0vYdXlGV1vxkzhEIeHROm17OnS2AalK+3qmWF6EspGjYRnfPeUxB6BsDK2GAhuINohUjZ68m+OMz0Ccfjv3EPfA3N6MzKVKJ0EYCq+rIiavQG7ZmSjz1ny/omZEkvb2BmYdUh2KxIrmQtDvEqsfhPlI5QL5Le7QAXfffdevqrB+hEhR3erlvHu0XlFJU6/Qajzrfhy+CUyVNEo/5mwx0yTyHcw7B5HN9gyDAlChZENeGuAntlrfldlF7kLnh0ID16h2v9BUIA59MFv1smM0qaiXIY1di3vo45JIj0e/vwF78FeS2KahEyIoaWg0QqcLGUeTUlegD+z362LLobILGqS/1qsYnkn1FVnGFLbqUHlR7tAAsnsQfVBmolNHV0jAoKeLDFDhIV4J6/cW5vB+vS+MKQpDV293MUjKZlkv8IsWtJs2FOY9LJAnURnxFYAVrU1KbYK3vXrKhH0bt3z4r4WwKC01otX09P69ewBlGSDZ5qiMcJTC+aUm1IGvPrqliwDqkbgj/6lz0NSdjr98Cz7kavXmfX9wjx3wyGDuklaILMVKP0H1NmGrDWA0mImRjDSoCDzZgbxMZroBVnyuY3uiqWR5Q8MpSyMZ0cAVwSGxgub+g3N/eDc9aYotKduYKzZZ0E7bOECcpYtTGZLV+1tHTQe8yN33EplM5/MjjqA6NEoYRwyPPZWF6P3fee68vE5MWaZJgkwTbUQelMWnWGJo3gdYExkKYzeLtSA0NHVRCX7nYFAkCz0beN4Vun86bV/PhkhUD7Rhz6gqCT16GWsG97Br0O9t8Wrt+BMar6L4WTDV8hYD4ndtOkSSFtkWnYtjfhopBjhtGnrsOdiboN3YidYNEIdpIy93ypidHKORcqr1aoF7U9JA9gHbp4EHzAHrFaDky1XXhaEYE5c6iZ+530mZobJxNZzyJ2274tpcwdwghmzA0vgpTH2d+YR4TBAS1MSqjCnN7c0mXTZN8/DxikDTApqmvEtJMHPLBn8DVd8EzjvdaxCvvhB1zaKOZtYUDzRg1oJ+5JTNOz+4h6lVBjTbmaRsJ/uPp6GfuJX3L9Uhbvbxt44jfvffM+OcUFMc+lAdZdQRiQQOQIYPubcE1e+D5GwlOOx37779CnGcEdTpDH20n5/GbqJiPiAwS6mhPf8bDJIPK41IHtYNpOcM3AxLGAV0F/uqtH2gwvqa/okBpNxdozs2QJm0QgwnaNOemy7C5c6RpirMWxKGJZP1wmYDSGLhhM3LDZtg4DON1+Myt/i06i1/sdOqIVDqXXwkgTpHfOJLgi7+B/eMbcB+4FalHvubfMIzMW3TPQiZcyfD9aoCMhWhFYE0V1taQk8Z9FTBvoeGQiRA21OChacyLxjnmMy/gvndeBXu83Iz5NA+zgvX337q+cwd6Kfo8rzkUOngAuDRwVGtZM5AlMG5ANWBMT8duMYEMsDaltTA3QNQQYK3DqcM5xVm/yKoKlapfPPxwpE4OkKY+FFhrywBLteLx+iDwJVVgvCBEexG0grpZQCoG2glyzhqCLz0d+1+uw33gVhjxpZ2uH0YWHOxZ8OWhUyQU5OhhOGrYYwNTbZhuInMJus1r9OVpa+GVxyInjKJHBEQXrybZFNO8aBNv//S/IU+seSAqyjqojUVJUSx9zb5S1m7IQSABS+YAOgC2KMUfKWHGhYvoKZm0v5u1O1rN4ayl3WxkdGphGLQ61Flsan2JhxAq3r3bNLNfxalDwgibJj6RMwEu7/ErUKzWQWy9/t+6bKcXYNfeWjbykz7MiWNw5WXYd9wE/34XDFdg3iKrax5H2LOQVQsOGYtgXR3d10ImFzpBFGJFF9owZ2FXAlfvhnMnqP7WY6jWhOmTF1iz6WJe23426WEBZ150GT/77qcxozW0lWRloOsrgWXAwpWm2T9cPUD/C8hg4EjVx7iIfBBT9092IKkkJiAMDJVqlahao1KtYFNDmk3VALBpQhK3SZMkp5Cty/r7jfcAk9vuY3r3FoZWrCOMImbu24yN2x427uUw65EvuYrBrbRrsoaOip/3I4dXkWueifvsfei7fokMV5CWRSPxCd+Dc97DpRYZr8CaGvrArAeGTJDx/anvBM7kblQEjqghosTxTtZefhmPix7LM92TuDa6g28mn+Uplx7L6k8cxb6bt2ZyNtcRCnRD7qAR5ULPnGZ9+GVgH27dOxugM2o9v0bpizTSMYRM36c2Znz1YZx81kXErRYShJz6pMsIg4BbfnQNzYW5zL13DlVKc6IoTeKsfdt3+jTn/Pyi6uhKnI1pTO3t6ga1sLHFwHceRCLpYhCdo2IkYyER35XUTgg2jSHfeCb2ezvgD34E9QhtO8SCrK7D/lYmcsl4gVU19IH5rmDFORgKYKKOOW4Ujh1CL1oJBOiQElw6RnrpOkaDY/lTXsC7zFe4Lv4swV3buSncyhGXnsy+H2z2YUQ6/HA2paRw70tjp0p9Y48AFzA4MdDCcGbKKIR2ysACSRRUsrZrVyCOfOfQ7Owc7WYjf50wCkuDn6212DT1JZ6CWOf774LQG5Z1vvVMbV6xeCMLc/ebdwpJADdu9b/Pkj8RyfUGEgU+O2+0kYsORz7zVPSqh9DX/hCpVyDNjDw0UDPonrib8K0bRnc1/aIHGcW8cQiqgk62cTsayLoaTCbIyzYytGkVC6c6Lj78NTxFH8cr9H2sb7Wp/HIHyS3zNPfvYf+xxxEdMU7ywExuxdqtzUohtjft1+Upwg7RAAZmHUUgSEqJntg2YW2ItJV6WNhpDoWmSRubxpjA71ZnBO1oB7NGEUV8hq+KMZlszKblNnTVTAkshf6CDqTcoZPVo30FVEtxfkERtNlCVlUwf/EEeP1p2L/9Kfru25FahHZQOufQ0SrSsl32bihjBRtJtvgOjhjyFcj9C/46aiHaijExML2f9pNP4e0r3si0a/Hf7XtIH7oV1zycobvqTN+8GdnrmG5uIThzHO6eQcVDwVoYXd83hEugd4aPPFIGMGAYVTdx6tT7Vn3N6rQMWpiAsFon7elSdWlCmiSoc9jiiV25BzEkrQUac/v8oVMmIGm0/OtolsRpF1ZOWo2ufF0KFF5Bou1L1CzOO/ULF1vM2gryG0ejbzoJtYJe/k302h1Qi9CkvJVkKETnkm4qOxrBdFZ2WgfjFZ+vbJ33lYF1EAhmuAJPquFedQIvGnseM6bNB/d9HHfjjzG/Stg3uZ/KqlXIPTG0FOdm0E0TnVoXxXVDsVCCugeP5D+wCSwbCewXgPTwlup6oMJyTd8BL4ploHMOZzP3XnAe+bNNwNy+nbBvOyOr11MZGmdyy52ZDCwouztjWNi7PcveI6/Dk4zqda5rVEGWUBlB1lWRE1bAZesJnnM0VKukH7wD/adfQVM9fx+7fLKIZA2yGhlop3lTrFTEI3xZUiYraujOha7hBYKJItyJULn4eH5701t4oHUvn938XoJtEcHXFnA7mshkTHJ2ALFBp9vQdsjRCdQyPSKZwKUoO6PshLuYwfJYoQMDQYsc2qGU444fspTddCN9cKSqzUbM47H/7DlpmpDEcZ4XGOcyvX0HQesoggyuU/6I9LfCivhkyYjf1W3rEb/Dq3B4DQ6vIYdV4bAh2DiMHDGMHD9BWK8S372H9B9vg6t3wM4mVEOoSMbfF3aa4tlJtV7Hj2QhR/wEMDLmME6hnfj/O4dEgntsjTW/dwHP3vAb3Dj5bX71na8RfHUed/wEbEvg9ga0HRzRRBcs7Mtynuk2jAVZ3uUNQAeEgN7u4GXmgAeTAxRHvgmLngHe069gKjWC0JdrleFx1DmS1nwWObQL4WaKG+eCfLd6QoicDu3Uv3mPf2fhg8zo2gkMh5gLDoPL1qFPGId1dYJaFdew6EKKmYnRqRS9ZRr7r/eR3jKJbFnwLdhR4Ee8pIMUtdmuWhOhIxGycaQrfqmHyLohL0QNBA0UOWIkn5iiaxwb3/BEXrHh9Xxs84fY8ZVrCTYbrHVw3yTULXJODYxDT7PIqgh2eX5EniwwFUFL846pzn2QPn10fwfPI5QEahkC7sP+s/56W+pwQPCjWwgiECGo1FGbkrQWMkFG6k8SVT9IUdV1mPKuSLhwzq4rQmAd9xqJp2WrgvzeCfC6E2D1MNwyCVduh1umsduaMNlG5xJcuxAOIBsZH3rpl3rcve+Mx+KP07GfRLov9h7NZNrGyRQlRgNgZQ32tj1ljKIzhv1X38P/nPxTFj54E8G9Dpf665D1ETqd4vtNPTzMpMIDKVoV3DEx/CyGC4cyqXevzF56BWTd2yMHBoMPnAMUyznVMg7Q23iWK8AL+H8W50WNL2IKXb15eZYpYrwE3eW/75JOAa2ZfTBjugyj+NYtWjHmgnXw7sejQwF85D70cw/BzkYhKTY+9huBKOzu7k5TRpL5zKDbUNJvAdmrJYpYRWPryaaOHj+x3YmeJtMNOuf9RsvS/MIDcMN25OYGtmKyktLBhgjZ79BmhlzOWPTuGObU6w52xzDlkCp+Wkqme1hetq6PQA4w6NUHHpInHc1ChqZ2euOdb3fqmKXTPH9wNiGJm35wojE+KXRpBuOWSSOXWt9nIFmjZwDSSpC/eBz6xlPh/Xeg774NmtmZANWwK0vIQSrtmWDfM3nDaWnMLIs4WtIM8Wxn12gdWjPQSr36eS6FVRVkbzPrF1BoOSQx2Qm1vgKRlRHMW7/4gQegJLHodKYHqIEkisZdr+p194NdlPTBuA83B+icZds5ubtXj6yFyUVkrtWWL7asa3SZYtg3PMTNBeKtdxFW6wytPoL5XQ94N689PFWGrAl+6BLqPGX6+YvQx69GL/0m8ov9ntuvhN7gEmXAzPXS6d+lcJKn05mxFIZM9/nFVorUQrTtJ3DKXAojIdJMfQ4w3UKOGoaVVXQyLktdVSEVGDLoKgMPZucSpArrDOxzXqYuwMYQ3W1Lh1majjEX5eMc+ld4oOpfF8kF+w2lxM92P3SW+TtcaZJVkRrqhAnNp2kXGh+LPHfFeFp2KMRcfQkuUPTMq2AmRuuZ3r4zDLJXaitagtC7Z1d1J4l3ziXoGLUWStp8qqgq2rBeNDrjKWpd8FPAtBnAgp82otsayIY6Ug9gMvavm/hBGawIkGFBt2azja0vFeVIQX+WeG9gFZkAvS/JE2ZFcWK7VYAMSsV12QdGLYsOpphL5CNPBtQYxYnVhVGnmrbRpAnO4trz2FYjF42oyABle3FyeHf3aUW8+HJtDX74DHQ6Ri+4xrNrlQhaNs9B8ro/Pw62IEpVl53D2+EvXPa5XCYz7z6OzmmcHVFmhztIrfdk9bDLJzTaDH/oCOp/uMJXqQ50S8Pz/qsrsCaCtRGs8xS0PphAS2GFEPyeIfj7ANoKcXaza1kesau4YbIwmPdSamlodKmre5luwRwo+19UEN47lMAVkMCew9SkwBfl4tDe42Q0HZxzhOInc7cS5OzVcNOz0J/sRX/zO93BD6kbLGLou3Dpi+la/FsRXyj93PvyAjMxrKtnrKaBuZTh9aNUn7rCU83ZIEqdidGtDWQqgaaFLTHsSbtDNevK8e+b4LFvmkAX0o5GBjnSwA7N2WlTkt7JojJg6RGCygHwwAOWgb0TQrrant5Zfa7b5ao6IGoU0MNOR6aCmBBnLY19O/KW6LzlHN9oQSVE/vxkeOPJ6N/eBh+4E61G/qAm2xOjtfNcHThBI4/ryoDTuqRH/l3IdYzxjtVlfELLIqmD9cPojnlIQ/a84FcecDppFH1gARZsobPJzwnMX9c63zt4ZMBD72wgex3szcLRRIZt7HFIzaCtLi6hvYN/VHtauAZnBQc1I6g/UV5Gz5m6xR+hZAKOwg7KYFTtkDYuM5OO3NuCjFbhZUfDH21CGwqXfQ9+niV7qfZp9bsolCuTIoV6OHfjvexGX8LX0/7WgUI6fY3VEN26gDx2BbRrsL+FtEJ0qoEOBV7xm1hf489bn1pExuMEIwLDoVf83GVp/6jZfbcq6FoD99pyP4Jolkl1XXx3Vrf09HD0UvgPEwqWvhJz0ClX2lctdS/AZ/9S8Cj972aQYQNrq3DyKFyyBi5YDQno++6Fj232hlEJfWm0yAFU+dGsvQdV0x0bXxxyDsXWNMl1nMVJ4VI80LIzVRz8WQF3ziBPWIneD7qn5bGEhkXvWYDREMYD/7nWVNA1ARwW+t09q+iObAh3KL6Tviqw0cCWbFRscS5TaU6eDOgdkEXOKH0YVUDxtOuD0ZmVLsAYqAVQNeiQgfEQGQ9hdQQrQnQiQNZ4vF5XV2A4QmLQuxrw1jvge3t9V24Q+MmjiZYbSzrvlOkOO+GqH6WQnuPoB3fSSV/IID/2vXO0jIT4wY1DgQ9DN08iT1gJKyL07rnsc4tPUOf8DCRpg1QDdEdKcbaCqs/rGBNktUG3W58civTg/P0j7vvgDApV1DJXaxmdQQeaU609DEQ5gVTNkLN2NhzKOl9GzaXozgDqBioNNFaYSWFX2wstyOJlEPo7bvtQ79Liq7VgvLysAyEXj6+REoC1RMtzMT/ontScVz/OOT8UKohgwaJjoV/AH+/DnDaGXLgWd88s7GjTd2R4IP35Sh1YmQHgmzuDoqRXi12+7W6JULtM138QXID22OAiYECpgaR8Tp62sy6dxmClmvYWJiabOuaW+LC5y/Ynex11zNF88mMfZWRstDuosZhzqBbU33Lgj0xhSFb2O2tTKpUK73zn3/H5L3yeIKpgZxMYDmA0Qm+bRSci5Lg6HFGFqRQmE3Q+9e49UM9d1LL5AbXstacczPfw/Gi/xgOLw5QObNNeOvAgewQPig2U3pbwXv1ZaWql9FSbmsmvTD7Vu3coQp5paQa39sa1kp/OmkaNwdqEEzZt4slPeTKtdkwYBAPLQenVzheNVxb/f8e1JknCUL3GhRddxOc//znvZURgIUUjg46EMJOiP5uBWoCsjpDVEawNYVUI6yLk6BBSQecs7PFzkz2p5anm3kFT2mfyrjyxrVStHJwY5CAMQOg/E5yyDk0LSaDrfx6d835doSPXVDLUkMEziA/iK00SWu2Y2bm5rDFUyglsKctfDN2Unt3XZSIVxVpLtVphYWGh7PWM8YRSkiJBZuQth25rdddkVeR1A/cm5S0bZFVF0uVIJJB8PlNvHpMDUgOic3cvyTI1wQecFEr/TL+SWypM7BLtqUl7r86AJnDcxZgNp6O3XoFOb/Uzglya1+7Sk551z8nNsIa+VvIOq2swxkvKgyCgOIWkS1VmodiYwgEY3XBhnSsbuZZdbJpaPzEuDEpQeXe8sXjHZjLlUVGeNmvRn855/WHhzF9UMSNC8NqQYCQk/ucEN2n7vFenOdQg+dFz5THB2bT0Urf5I6oKHpA3F8HoDtyqZHKtsHsBJgQXY874PeTC9+AmtyKb3gCffTI6vzMvc5UlOp99H1f3dE8pB725uVlMEDA+Pu49gEifV+/8fm5ujjS1heGUijoYGR3xotMO+VXK4ZQkSagEhvm5+R70vRDpxLODhdpjQO7UlXIrSuXjK3Bnp5iGUrtYaDyt6RNLejgLxI/d0V7VT89E8oPwoMsbFUvhTWQATSpA0kKTGKr4Of/VCTSeKqDNijvlzcj3/gb95bvRF99G9LKbSafvQYI6KloiGz3t70/kNlEFZu7Gfv31ELczMaivEqy1ICE33/wznnzeeYyNj2c9gmXXbozBJgknPuZE/uztf0kQBjjr39M6x8jwCJ/65Mf5wuc/j5ige5ponrB3qeObb/5Z3tLWKTFyBDO1BH+/jsozx4kXGoTVbFCmcYhoFsMNVhMER7VSoXGSJT2iQbwtZagxjDkpxP0yhSgDyiqCrPBVlW07dH7pEeDFKfIPXxVcGHtaPHFbtay21dYMzG+B4ZOQiWPQlSfCzp8UxryC7LgB3fQKJKxhRo/B3vGv0NyXSbwKxiQUJokZnI3h5NcQPPca7Bcvyrpvg9IJn85afvKTHx/w43z32u9y9jlP5PkvfBGT+ycxgSEIAmZmpviTP/lTpib3L9MhBt0YXVj88JPH4S4Zxr5vL5CQqPU6VBzlfiSLFYukELxO4J8CgkaI2wVus832jb8fZqUQnWlIceh+h9uj+fDrXrdZHqGvj4AkrFAXlxJ86XE9aQPZ8WPYcBnODiEnvQh2/iyjNhOQCP3hWzFP+kf0mOehP3oL7s5/WX4AuvVDuMt/hLn8O+iVl3g2zkT+tTOHakzYK48tud4gqmCTNq1WC1XFZgdDiwlot9tElSpB4OXn6twieIfgXEGeHWbGnVrMR45DL1mBXnAn8T0LJaHUoskrTeSqgODdFXQlxM9twVQmODH+uJmhp4REJxkcQnJLitvT+duB0ZlHJgeQLh6eixryQ5HE06jGwH3fgjPfDO1ROPXlcN83Yct1/nBIC8RzuOte06GOQCqFNL1zbkDhPMD8IwVoMgdXnY95/s3w7GvQr1wKtuVfIzvS1bouY6al296RiFustVnp6DuO89NGM3jVWotRKQhTCqAW3V3pM0/JZhGCfPgE9BmrcOfdAg80kWqmBOrN0jvtZxldLSLovZb08ib5eoaSPzZaJaz84yqz2UDq9EoHrczwdLF4vbwpocugg6UESZZRpp6egMCgu+6A2z7q26baI8gz34vZcD6kFX9mb1ABU0OlgogfEJkTN7YJtuHHtGrnEMeMYXQJmCrEc9grnojWNiDP/Q7muKdliGFhSnhnfH0n9OS/p6Qz1AzV63z7+rt7zF0nwc2Jq957mi2+PG4E+djJ6FPXoOffCg80fVdxUihaMpvWVD3n33bZ78Tv4iDjA0JBIvFQsyjRqOHI947QOtOvQ/JDR/yNFInobxEvHJq5XBh4WXqAJekFLYBAzkIg6E/eh+z5qf9Zj6Xyso8y8qTXI7oOnD+JNH9bMd4JaYI59hnIWW+B8WN9uYgpC09cCkEd2pPolU9GbBUu/QZy4QdAE48xHBBH6Kp6nHNYl/3bkb0NqIG1MIkrP1gszBb/5RvRb56JHjWEXvJL9MFGNjyyo/sr+H9VZMgQ/dcalTfUkGqhhyJDPMX4o2zUKivPjDj+MyM0XmRoO4U5aL89RWe1LLzRMlS3fCJ4WXSwlAYSlpOKQomjmRpUgPYUXPNa5NmfhpFTaE0extBF72TFKZfS+s77aTz4owwTzxI424DHvhY59x+Rma24TW9Av/Y0WNiZXZ7r6g3SBkgNWpO4K8+DiVMIXng9KgHu2teBqZWZySWKsc7iixGMW2yydln1oNnR8SQp8uL18E+nwKtuhS/v7ErW2jaHe3N9hAGxQvjpMThLMOKIzguIX96AMAspodcx1lYajnxdFd4YsWuFw6GY2LDwhhbpj/1JZ3nsV2XRdv1looEHoIO1xKf34kv9IcjnAjr1AFz5YuSCdyEbnkVjO7RHLmT8ZWdQ+8VHmf3+x0gXNvs2bddGTv0j3E/eid7yLszlv0SfdyumvQuVyNu0UzSK0JveDnd+FILsdPDpX2G/cC7m+Tch57fQH74xzwmKY8B7oV91SuosTn38T62fQKollTDd8/mKMT9Jkeethw8+Dn3FLXDVTt8QGnlVsJxeRz6zEak6xKSARQIHksLhjmRikqQG4ZZhzFEG3eq8RkDh8GdUWfmXVabOUmbUUsHAA8rCW1vEVyceZUwKuBuDqPeDg1GXlwRqYeLXkupQfFZuQmRuK1z9Kjj5xcgT3oZNj2Zyxzi1U97ExPGX0rr2fzJ/57dBW+j2HyAnvgpTHUFHj0V++hdo40EwUSbtjtHREzBP/nckrGNv+yCYuvcG03ejX34SPPsnSByjP30bSLSk61NVrHXZWDlAXDZSZgmaymRu/zmHw4dPR3//Nrhqh28pF9BWijlrGP3KcbjPTCHfmoG6z2Uk8Mol8/dVwg8PQcXi7rG4SZ/jjB0Xsu4tVdJXRmytJDiUoCW0P5HSfk+MfdBmU1GLDk4Xx2seKQPQgQzAEkOi8lQ39b34ksJtH4ctP0DO/K+w6VW0pqq0glMYec4HWXna15j73j+T/OCvkPP+Gll/Ce5Hb0Ae+BQ6SJ00/xDuqZ+HJIa7PuJdvqmik7cjXz0P86wf41p70Vv/IaswbM81aiZadsRxTJwkWOswmSq579N3YTgvED13NfrhM+FNv4LPb/WTw8CPnXnsEHrFJvSjk/BnW3vTZF+EPBRTedcQSEj6ommiRDj894eI3hay9yhHi8Tv+h9YFv6uhf1+NhSq4/aLnbOHtuEPkgvQ7g+Ds8sBUpH8zzab+R8hc1vgurfB/V/BnPOn6Nrzmd8ZEqy4nOGXnEP9Fx9i/vp3YN1uX9KZYTo9WvlcXQlwD34Bvv185JIv+Wkjd380M4IhmLwFd8eH0MMuBv5hSSc1PDzM2PgEScYbiHiSSgphr3Q+cie3fNwYesM++MxD/ixhQBOLedwIXH0a7p93wP/YnJ0V3DO60wC3JbR/ww97WHdejdX/VGXyUtijKRGGaKfQek9C++NtmFIfIm3nQAlZ5JSwxbDzRyIEyFI15QGuppOg2MQjfUEIW74Pu34Op/0W8ri3YJPDmZ09nOqZf0N10zNIr/tHknt/ALS6SEcu63aePdx8Bfqd52Ke/mUwNdydH4Kgnr2HIrSXOEjLJ5Rf+9pXqdaqzM7PIwjVWo2H7r+fqan9fjRtQTtQGoae4omYTLCqiUXOGEU/dyp8cA/yPzb7xhBbwGE7g1KNgoHhjQEb31gneW3EQ8MpKZaaDYn/I6X9/8XYO9K82VUT6Qf2C8QTPSoxPUSPoIt9R5WaRrVRRUIVU1FM5L8l+87+L6b7MyZSgqpiKoqpKqamBHX/HY4o4ZhCXWXVmSrP+JTK61Plt1V5tWrlLQta+81/UTPxOIVhJRjxz5dQfboc+NcFlaNeoPx2Qzn6Oeo7NFHO+h/KJVdkW7iiPvia7r/5z4t9ZlHEFB6bfQfZc37vWOWzZ/n3F1E5uq5y09nKHx/n/x6KIuL/JqIYUamKEqJBXfTI3x7S425foRNuTKN4RId1VId/MazR8yOljhKJUhMlNEqQvW8QKCb7ls6/oWJC/2/vt+n+LawOa1Sp61JrbA6U+w1UmA5ie7uzRMtnABelYmp9jR+F6PS96DdfD9e+FMMvIYR4+xDxutcSvOxLBI//HURG/CkkQTWfMexRxxq6+Yuw/euw4dndYlvTAj5afN/SubMEUYSphJhK5L+jkCCKyuLPQYlVdq5APvH05BF0MoF/uL870bPz6BAIFG0rq06vcNzHR4n/NWLzUTFN56jMCvYdCc1nNkmuTPzcARF/7E4+h2CAo1UZXOD1tTxo9xS1Q68CHMYcGCtSGRAKStMqMq66c6U2yTp2A/Ser6Lbf4o87tXwmD/AtVbi4uMwT3w/wQnPwP7oH9GtP/G6wCAb+pwNjCCZgXhflyLGgmt2jWURcssmSel+5ahEX0vZALWoc11X284MvW6g6eFkMf78SG0rtVUBh722hnt9xOaxlCR21IZD3FcTmn8X435ukciLQjQtqKy0b9RPiZTXYggYNCUug01EJBsrdahVQKchZDkaukVJmMXOIshg4CBA2pPoDe9C7v8a8sQ/hcOeh9sDrvIM5JnnIne9H278MNrc6+Fktdk0rrD7OojHBjonipqwr/tIQi8ePfwF57PiZU/CxvOIGsJaFb1nkrv+8tO4JKUwbbVbAtpMpmYLNEisXszaQQojD/dKAmsvqzPyxzX2neaYbVoqFaFyv5K8u0VyRYLEvUne8hI3pSy768MDCpWLiBnQO1H+CoB3LJ4DClGlRpIkA7imggUWDzkoDWlS+k437IOXswQvCGFuF3LvVdC6AznqMRCsgf01ZMMFsOkCmNsKk3d5uxX1/MCRvwlTt0Jzl//0x74cae2C6bv6PUHgO3LcX13M7hfU2Hd4i/0nwd5NMQunrMB+8g7cbCOTj3Wzd7EOOW4I+buT4dv74CeTsCpC3nIU3N5Cfjjp0b9YGTk6ZP1fj5C8ucbOsZQkcFQCRf81JX1jTPqjNJN8Gd8lrAU53CG1+fZM6yjsv6hSwabtJc8PXNIAVJWoUsfarBly0HFVyz6iTAZ3FecKBtsdtLzrVuT+LyEjTWTj6ehcFdoTyAnPRlYcBftvg/YkTN3uD5g+9nJk5k5k3y+Rxnb0cX8EC1tg9sGyERiPuSeXHYNuUNjdgPk2zLdI5pu4T90Js+1uJ5ERP4Nv0wh86DT06r3Ie+6DlSH8xTGw38I/PACxUqkb1r5imMrf1tj3WJiNU6KVQnCTJfnDNunHE2j6Q6UklUIjlWTx/1AyeBmgoepK5aOoQtpuHroHAAijSjanLykYgPYrUpcjLNGlIGrpHjQRRP5olwe+jez5FrJ+HTJ+EjrThKFj4IgL/PFu0/fDvpuguQuRAG3sQWbvQxrb4fgXwvbvIS7u3ijj8XnznMfAiUOwkGQJvx9cJZ+4u2AAXXGd/OXx6N1N+Lu7PX+zpuIPy/znrZAqI+dUWPE3wzSeGzKVOHQMoqZD3xkTv6ONe8ghFUGd6T8r+BDqNunh/0qJeOZlw6hKYAxJ0n54ULBNY6KoThq3+odAD8AHFzfURVa/qGzM9ZtZ90w4hG67BXa8GDnthcjJf4ImY0gaoqe8FQ47H371Adhzc3YvIxSL7L8VVp6QzxbufU9V68e8tVJ/Byw51N0rQxeAuQT52bQH4kKDbm/BF1tU1hpGfrdO8syQ3amfGxCtAb0qIXl/jHvQelIo8DV98dSxQx3sUG7F6QB0PUSdQhhGftM+XC4gSWIq9dFMJWNLV7DsaSS6WOmgZWCj9yQS1x0Jq7d8Enng28gZf4hueB4yuw/qG9DT/xS2fQs2fw3iWf9YlyLTd+dj6fpvokUPq4PJRrFUDMyqZ/IGXLTsa6LN7LzBVDGhMPLMKualFeZXO5I5S3iEYO612D+OSb+fIiFINQNzcsOTfge6nLSvkPEvfiRM936KMZggoNWcO+ggMvBreHQFSWqJW42liaCDevGe+cKLtmtJV1lsU9AYNpyDPO7NUFkPk3ejYmHuAXjoqzB5h59DWBtD27OFkWqFmcDHTcB5G7L5xf4EMB6aQa/bnmnve676tBqyJ0V3J0QnBNReWSU9PaA975C1mTzxkwn2PxJ0QX3XT+oFH2Xp9sG6+95yRAbiL2X0V4mqdSpRyELPwRqHbABRVKE6NMb83MxBnUvblwLocq5mANlULEMlBNvwZwduegEc9WwkbsDCdnBNdO/PYeeN0J4uKZJzt9tpHx8IoUv/kEzjASCpQuV5EVwaYkODi5TgCAPXp6T/EqOdOK+AlZ68Rg7x5g+orpZ4Xuf6h8cmSJrzxHHr4RtA5wGj46toxTFJqzHgAy3yIQ+tpXjpXEGyeO0U0RgdPgxOfBEysQnmtqHJHJLMwe6b0f33ZBpD02Nj2q+F0h71psnGvKCY0wzmhRFsMNgWmI2C7He4T6Todak3qop0y7q+zyz97Wc8/AFPg+wlrNYYGhpmdmrPIdURS3qB+ugKZqcnS4dAHkxIGMgzLTseSv/kCgm8hhBF1p4KRz/Vs4MLO8C10YVdyO7b0eZkD1a6nLJakRWCXBoiTzA+W1qRNXV+I8V92aJzftfjpDwqedB90d75yoMSwcH3cfmGIoxNrKS5MEuyjN1/0EY4MrYSq9Ccn3l4iy8HCSEMrB174qJLIIiQjefA2tMgXoDWPkjnfQva9Pbs5PHFrzVHlA3I6QFyniCrAt/CvR74lUM/m+IecvngSbGDYnyxsVUH3KIBndWyjPs5wIt0X89RHx4nikJmp/YeMpKw9IONYXzFYczPz/ke+b45QQdnDLJkoaA9o1CXmE/cOaPQWQSHDq9C1p8BtTFoT6FpA+IZZHonOj+7xAUocliAeXIIR4nHCFYDLUWvsbgbMgVRZDLKdzn6O+2L4Qcm9Cl1NXUNafBkEIAgqjA+vpKZyV0FddMjaACdB1YqVYbHVjM9tS/Pog+4QxcVkCyW2ByM3GUAPN1hBFceiaw5zlcO8QwiCdqaQScnIRvymL9/TZDTQuQxgZ/TM6YwAfzcotdYtJkNeCgciCF9Zdhi922ASqOEpveIbVSKapwe1HRQkmxYsWotjblJ2q3mw8ISl/VVHxqlUh9hZmpfYWbdUtY96G0G9RvI4kqjJQ1s0A3uoIohsvYoGBv3CmRtgYmh3fBnB4vzC71BkAmgBqxW2GPR71l0ewaBG1/WLeqGe3bn4NNXe8bc933kZZRKA957bMUaXNpifnaaQwmqh5SIjoxOYKIas9P7e4xAD/JtpH/mwAFfp99QpOcVuiebZu5waBhZu9ZP89A2hAnULISpH9c+YtHRjFK+1X9rRiB1uPlSx/XAgRKDW9LyBtIS1rjEYi8K8Q9Y/InVqEuYm5k8qAmhD8sAOk8aGZsgjIaYndmPS9ODzAUPtT5eygvAQKitUPvLyjE4fBjGBCopVBOoWsSk6M4EvS31pI1Iib/om1QykBdZ5PeLO8ADT/5exOAkCBgdX4XamLmZyUPeyw+7FB0aHqU2NMbs7EyXeZJH0gCEwa3pB7h7qgNcquaCChmJ/NSyIBvOPO2ysTRknbcyGHOVAYBRryq645F06bu83GrIzwboeo2wUmN0fIKk1WB+bvrhLN8jg0VUKlVGxlfSasc05ue6ZI4st5QZlOH2c0UDjsdaxEAG1OB9xJQOqHKy419UB1//Yju9NzTkAyYWd8lyoLDfM9+g05tRHx6lXq/TmJum1Wo87AV82AZQnGAxPDpBEFZptRo+G+2QMUsNt1vqdKNFF70X/tR+I+vsHC0fXT3wgJ2+BexBphctTKRcrhYObJYDgVy908yXYlVFqNSGGBoeRm3K3MwUblGi6+AW9BFHI8MoYmh4DExI3G4Rt1pZ00XvbDPtz4AH1sxLBM7eakgHM2blZxXdtZbJFO3hLRZJxjpGlxNHUqTqdDnFzyLn+pbfTMKQarVOpVJFUJqNOeJ265FcrkfeALqGUKFaGyIIIpwqaRL7I96d9Sd/4jhgkKQfXVs0Q17mUCQOiDXoAYCdA2ERi2EfugQm4mt5MYIxAWFUIYoqBEGAswmt5gJJ3P51LNOvzwCKCUwYVQijCoEJM5dqSj36xclW0jnNo/dY2kW4ge7AimIE0MFpourgFALpSd4LiL701/mDNHZFVlsWxUXKDGc+2j2bQ5APtFRLmsQkcZw1s/wa1+fXbQCD3lBM4K1dgj6XLYvc4LJvPrTLL56o8ev9kMsBdMip787sP3VuSQHnfwoDePTr/6wv8+gteNQAHv161AAe/VpOrHzUAP4f/tJHDeDRr0cN4NGv/3Rf/z+Ma/EDechguwAAAABJRU5ErkJggg==";
+const APP_FAVICON = "data:image/png;base64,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";
+
 const LOGO_TINT = ["#5b8def","#00e08a","#f0b90b","#e6486a","#a06bff","#f7a600","#1972f5","#ff8a3d"];
+const LOGO_SOURCES = [
+  (b) => `https://cdn.jsdelivr.net/gh/spothq/cryptocurrency-icons@master/128/color/${b}.png`,
+  (b) => `https://raw.githubusercontent.com/spothq/cryptocurrency-icons/master/128/color/${b}.png`,
+  (b) => `https://assets.coincap.io/assets/icons/${b}@2x.png`,
+];
 function CoinLogo({ base, size = 34 }) {
-  const [failed, setFailed] = useState(false);
+  const [srcIdx, setSrcIdx] = useState(0);
   const tint = LOGO_TINT[(base.charCodeAt(0) + (base.charCodeAt(1) || 0)) % LOGO_TINT.length];
-  if (failed) {
+  if (srcIdx >= LOGO_SOURCES.length) {
     return (
       <span style={{ width: size, height: size, borderRadius: "50%", background: tint + "22",
         border: `1px solid ${tint}`, color: tint, display: "inline-flex", alignItems: "center",
@@ -873,8 +883,8 @@ function CoinLogo({ base, size = 34 }) {
     );
   }
   return (
-    <img src={`https://assets.coincap.io/assets/icons/${base.toLowerCase()}@2x.png`}
-      alt={base} width={size} height={size} onError={() => setFailed(true)}
+    <img src={LOGO_SOURCES[srcIdx](base.toLowerCase())}
+      alt={base} width={size} height={size} onError={() => setSrcIdx((i) => i + 1)}
       style={{ borderRadius: "50%", flexShrink: 0, background: "var(--border1)" }} />
   );
 }
@@ -1043,6 +1053,157 @@ function MarketOverview() {
         Korku/Açgözlülük bir duygu göstergesidir, fiyat tahmini değildir.
       </div>
     </div>
+  );
+}
+
+// Seçili coinin tam detay kartı: grafik, sinyal, seviyeler, türev, AI yorumu.
+// Hem Genel hem İzleme sekmesinde kullanılır.
+function CoinDetail({ sel, selected, interval, setIntervalSel }) {
+  if (!(sel && !sel.error && sel.sig)) return null;
+  return (
+    <>
+        {sel && !sel.error && sel.sig && (
+          <div style={S.card}>
+            <div style={S.selHead}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <CoinLogo base={selected} size={34} />
+                <div>
+                  <span style={{ fontSize: 20, fontWeight: 700 }}>{selected}/USDT</span>
+                  {sel.ex && <span style={{ ...S.exTag, color: EX_COLOR[sel.ex] || "var(--text2)", borderColor: EX_COLOR[sel.ex] || "var(--border2)" }}>{sel.ex}</span>}
+                </div>
+              </div>
+              <div style={{ textAlign: "right" }}>
+                <div style={{ fontSize: 20, fontWeight: 700, color: sel.change >= 0 ? "#00e08a" : "#ff4d6d" }}>{fmtPrice(sel.price)}</div>
+                <div style={{ fontSize: 12, color: sel.change >= 0 ? "#00e08a" : "#ff4d6d" }}>
+                  {sel.change >= 0 ? "+" : ""}{sel.change.toFixed(2)}%
+                </div>
+              </div>
+            </div>
+
+            {/* zaman aralığı seçimi */}
+            <div style={{ display: "flex", gap: 6, margin: "12px 0" }}>
+              {INTERVALS.map((i) => (
+                <button key={i.v} className="chip" onClick={() => setIntervalSel(i)}
+                  style={{ ...S.chipSm, borderColor: interval.v === i.v ? "#5b8def" : "var(--border2)", color: interval.v === i.v ? "#5b8def" : "var(--text2)" }}>
+                  {i.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Sinyal kutusu */}
+            <div style={{ ...S.signalBox, borderColor: TONE[sel.sig.tone] }}>
+              <div style={S.signalTop}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <span style={{ ...S.signalIcon, background: TONE[sel.sig.tone] }}>
+                    {sel.sig.verdict === "AL" ? "↗" : sel.sig.verdict === "SAT" ? "↘" : "→"}
+                  </span>
+                  <div>
+                    <div style={{ fontSize: 18, fontWeight: 800, color: TONE[sel.sig.tone] }}>{sel.sig.verdict} SİNYALİ</div>
+                    <div style={{ fontSize: 11, color: "var(--text3)" }}>
+                      Güven: {sel.sig.confidence.toUpperCase()} (%{Math.round(sel.sig.strength * 100)})
+                    </div>
+                  </div>
+                </div>
+                <div style={{ textAlign: "right" }}>
+                  <div style={{ fontSize: 10, color: "var(--text3)", letterSpacing: 1 }}>ZAMAN UYUMU</div>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: sel.mtf ? TONE[sel.mtf.atone] : "var(--text3)" }}>
+                    {sel.mtf ? `${sel.mtf.align} (${sel.mtf.agree}/${sel.mtf.total})` : "—"}
+                  </div>
+                </div>
+              </div>
+
+              {/* Renkli güven çubuğu */}
+              <div style={S.barTrack}>
+                <div style={{ ...S.barFill, width: `${Math.round(sel.sig.strength * 100)}%`,
+                  background: CONF_COLOR[sel.sig.confidence] }} />
+              </div>
+
+              {/* Basit fiyat grafiği (sparkline) */}
+              <Sparkline closes={sel.closes} up={sel.change >= 0} />
+
+              {sel.sig.stop != null && (
+                <div style={S.tpGrid}>
+                  <div style={S.tpCell}><div style={S.tpKey}>Giriş</div><div style={S.tpVal}>{fmtPrice(sel.sig.price)}</div></div>
+                  <div style={S.tpCell}><div style={S.tpKey}>Stop-Loss (ATR+swing)</div><div style={{ ...S.tpVal, color: "#ff4d6d" }}>{fmtPrice(sel.sig.stop)}</div></div>
+                  <div style={S.tpCell}><div style={S.tpKey}>Hedef 1</div><div style={{ ...S.tpVal, color: "#00e08a" }}>{fmtPrice(sel.sig.tp1)}</div></div>
+                  <div style={S.tpCell}><div style={S.tpKey}>Hedef 2</div><div style={{ ...S.tpVal, color: "#00e08a" }}>{fmtPrice(sel.sig.tp2)}</div></div>
+                  <div style={S.tpCell}><div style={S.tpKey}>R/Ö (TP1 · TP2)</div><div style={S.tpVal}>
+                    {sel.sig.rr != null ? `1:${sel.sig.rr.toFixed(1)}` : "—"}{sel.sig.rr2 != null ? ` · 1:${sel.sig.rr2.toFixed(1)}` : ""}
+                  </div></div>
+                </div>
+              )}
+              {sel.sig.stop != null && sel.sig.verdict === "BEKLE" && (
+                <div style={{ ...S.signalNote, marginTop: 6 }}>
+                  ℹ Yukarıdaki seviyeler REFERANSTIR — şu an aktif sinyal yok (BEKLE). Eğilim {sel.sig.score > 0 ? "hafif yukarı" : "hafif aşağı"} ama
+                  koşullar işlem için yeterince net değil. Bu seviyeler "işleme girersem nerede dururum" sorusunun cevabıdır, girme daveti değil.
+                </div>
+              )}
+
+              <div style={S.reasonsTitle}>Sinyal Nedenleri</div>
+              <div style={S.reasonsGrid}>
+                {sel.sig.reasons.map((r, i) => (
+                  <div key={i} style={S.reasonItem}>
+                    <span style={{ color: r.includes("aşırı satım") || r.includes("yukarı") || r.includes("pozitif") || r.includes("alt Bollinger") ? "#00e08a" : "var(--text3)" }}>•</span> {r}
+                  </div>
+                ))}
+              </div>
+              {/* Haber riski satırı (opsiyonel — veri yoksa gösterilmez) */}
+              {sel.newsRisk && (
+                <div style={{ marginTop: 10, fontSize: 12, color: "var(--text2)" }}>
+                  Haber riski: <span style={{ fontWeight: 700, color: sel.newsRisk.level === "yüksek" ? "#ff4d6d" : sel.newsRisk.level === "orta" ? "#f0a030" : "#00e08a" }}>
+                    {sel.newsRisk.level.toUpperCase()}</span> <span style={{ color: "var(--text4)" }}>· {sel.newsRisk.reason}</span>
+                </div>
+              )}
+            </div>
+
+            {/* ===== TÜREV PİYASA ANALİZİ (opsiyonel — Binance vadeli verisi varsa) ===== */}
+            {!sel.derivative && (
+              <div style={{ ...S.signalNote, marginTop: 14, padding: "10px 12px", border: "1px solid var(--border2)", borderRadius: 10 }}>
+                ⚠ Türev verisine (funding, açık pozisyon, long/short) şu an ulaşılamıyor. Bulunduğun
+                ülkeden Binance vadeli uçları engellenmiş olabilir — Birleşik Krallık'ta bu yaygındır ve
+                hesabının hangi ülkede açıldığından bağımsızdır; önemli olan tarayıcının eriştiği ağdır.
+                Sinyal, spot veriyle çalışmaya devam eder; sadece türev bağlamı eksik kalır.
+              </div>
+            )}
+            {sel.derivative && sel.derivAnalysis && (
+              <div style={{ ...S.signalBox, borderColor: "var(--border2)", marginTop: 14 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                  <div style={{ fontSize: 13, fontWeight: 800, color: "var(--text2)", letterSpacing: 0.5 }}>TÜREV PİYASA ANALİZİ</div>
+                  <span style={{ ...S.badge,
+                    color: sel.derivAnalysis.derivativeRisk === "yüksek" ? "#ff4d6d" : sel.derivAnalysis.derivativeRisk === "orta" ? "#f0a030" : "#00e08a",
+                    borderColor: sel.derivAnalysis.derivativeRisk === "yüksek" ? "#ff4d6d" : sel.derivAnalysis.derivativeRisk === "orta" ? "#f0a030" : "#00e08a" }}>
+                    Risk: {sel.derivAnalysis.derivativeRisk.toUpperCase()}
+                  </span>
+                </div>
+                <div style={S.tpGrid}>
+                  <div style={S.tpCell}><div style={S.tpKey}>Funding</div>
+                    <div style={S.tpVal}>{sel.derivative.funding ? (sel.derivative.funding.rate * 100).toFixed(3) + "%" : "—"}</div></div>
+                  <div style={S.tpCell}><div style={S.tpKey}>OI değişimi</div>
+                    <div style={{ ...S.tpVal, color: sel.derivative.oiHist ? (sel.derivative.oiHist.changePct >= 0 ? "#00e08a" : "#ff4d6d") : "var(--text0)" }}>
+                      {sel.derivative.oiHist ? (sel.derivative.oiHist.changePct >= 0 ? "+" : "") + sel.derivative.oiHist.changePct.toFixed(1) + "%" : "—"}</div></div>
+                  <div style={S.tpCell}><div style={S.tpKey}>Long/Short</div>
+                    <div style={S.tpVal}>{sel.derivative.lsr != null ? sel.derivative.lsr.toFixed(2) : "—"}</div></div>
+                  <div style={S.tpCell}><div style={S.tpKey}>Bid baskısı</div>
+                    <div style={S.tpVal}>{sel.derivative.ob ? sel.derivative.ob.bidPct.toFixed(0) + "%" : "—"}</div></div>
+                </div>
+                <div style={{ marginTop: 10 }}>
+                  {sel.derivAnalysis.reasons.map((r, i) => (
+                    <div key={i} style={{ fontSize: 11.5, color: "var(--text2)", padding: "3px 0" }}>· {r}</div>
+                  ))}
+                </div>
+                <div style={{ ...S.signalNote, marginTop: 8 }}>
+                  Türev verileri (Binance vadeli piyasa) yardımcı bağlamdır; güveni hafif
+                  güçlendirir/zayıflatır ama tek başına AL/SAT üretmez. Yatırım tavsiyesi değildir.
+                </div>
+              </div>
+            )}
+
+            {/* ===== AI YORUMU (opsiyonel — istenince çalışır) ===== */}
+            <AISummary base={selected} data={sel} />
+          </div>
+        )}
+
+    </>
   );
 }
 
@@ -2248,8 +2409,7 @@ function AuthScreen() {
       background: "var(--page-grad)", padding: 20, fontFamily: "'SF Mono','Menlo','Consolas',monospace" }}>
       <div style={{ ...S.card, maxWidth: 380, width: "100%" }}>
         <div style={{ textAlign: "center", marginBottom: 20 }}>
-          <img src="logo.png" alt="" style={{ width: 72, height: 72, borderRadius: 16 }}
-            onError={(e) => { e.currentTarget.outerHTML = "<div style='font-size:28px'>📈</div>"; }} />
+          <img src={APP_LOGO} alt="" style={{ width: 72, height: 72, borderRadius: 16 }} />
           <h1 style={{ fontSize: 20, fontWeight: 700, margin: "10px 0 0", color: "var(--text0)" }}>Profesyonel Risk Asistanı</h1>
         </div>
 
@@ -2311,6 +2471,14 @@ export default function App() {
   const [sortMode, setSortMode] = useState("default");
   const [filterMode, setFilterMode] = useState("all");
   const [tab, setTab] = useState("piyasa");
+
+  // Sekme başlığı ve favicon — koddan ayarlanır, index.html'e bağımlı değil
+  useEffect(() => {
+    document.title = "Profesyonel Risk Asistanı";
+    let link = document.querySelector("link[rel='icon']");
+    if (!link) { link = document.createElement("link"); link.rel = "icon"; document.head.appendChild(link); }
+    link.href = APP_FAVICON;
+  }, []);
   const [subtab, setSubtab] = useState("genel");
   // ana sekme değişince ilk alt-sekmeye dön
   useEffect(() => {
@@ -2637,8 +2805,7 @@ export default function App() {
       <div className="shell" style={S.shell}>
         <header style={S.header}>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <img src="logo.png" alt="" style={{ width: 36, height: 36, borderRadius: 9 }}
-              onError={(e) => { e.currentTarget.outerHTML = "<span style='font-size:22px'>📈</span>"; }} />
+            <img src={APP_LOGO} alt="" style={{ width: 36, height: 36, borderRadius: 9 }} />
             <h1 style={S.title}>Profesyonel Risk Asistanı</h1>
           </div>
           <div style={S.liveBox}>
@@ -2711,147 +2878,8 @@ export default function App() {
           })}
         </div>
 
-        {/* Seçili coin: grafik + sinyal kutusu */}
-        {sel && !sel.error && sel.sig && (
-          <div style={S.card}>
-            <div style={S.selHead}>
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <CoinLogo base={selected} size={34} />
-                <div>
-                  <span style={{ fontSize: 20, fontWeight: 700 }}>{selected}/USDT</span>
-                  {sel.ex && <span style={{ ...S.exTag, color: EX_COLOR[sel.ex] || "var(--text2)", borderColor: EX_COLOR[sel.ex] || "var(--border2)" }}>{sel.ex}</span>}
-                </div>
-              </div>
-              <div style={{ textAlign: "right" }}>
-                <div style={{ fontSize: 20, fontWeight: 700, color: sel.change >= 0 ? "#00e08a" : "#ff4d6d" }}>{fmtPrice(sel.price)}</div>
-                <div style={{ fontSize: 12, color: sel.change >= 0 ? "#00e08a" : "#ff4d6d" }}>
-                  {sel.change >= 0 ? "+" : ""}{sel.change.toFixed(2)}%
-                </div>
-              </div>
-            </div>
-
-            {/* zaman aralığı seçimi */}
-            <div style={{ display: "flex", gap: 6, margin: "12px 0" }}>
-              {INTERVALS.map((i) => (
-                <button key={i.v} className="chip" onClick={() => setIntervalSel(i)}
-                  style={{ ...S.chipSm, borderColor: interval.v === i.v ? "#5b8def" : "var(--border2)", color: interval.v === i.v ? "#5b8def" : "var(--text2)" }}>
-                  {i.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Sinyal kutusu */}
-            <div style={{ ...S.signalBox, borderColor: TONE[sel.sig.tone] }}>
-              <div style={S.signalTop}>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <span style={{ ...S.signalIcon, background: TONE[sel.sig.tone] }}>
-                    {sel.sig.verdict === "AL" ? "↗" : sel.sig.verdict === "SAT" ? "↘" : "→"}
-                  </span>
-                  <div>
-                    <div style={{ fontSize: 18, fontWeight: 800, color: TONE[sel.sig.tone] }}>{sel.sig.verdict} SİNYALİ</div>
-                    <div style={{ fontSize: 11, color: "var(--text3)" }}>
-                      Güven: {sel.sig.confidence.toUpperCase()} (%{Math.round(sel.sig.strength * 100)})
-                    </div>
-                  </div>
-                </div>
-                <div style={{ textAlign: "right" }}>
-                  <div style={{ fontSize: 10, color: "var(--text3)", letterSpacing: 1 }}>ZAMAN UYUMU</div>
-                  <div style={{ fontSize: 12, fontWeight: 700, color: sel.mtf ? TONE[sel.mtf.atone] : "var(--text3)" }}>
-                    {sel.mtf ? `${sel.mtf.align} (${sel.mtf.agree}/${sel.mtf.total})` : "—"}
-                  </div>
-                </div>
-              </div>
-
-              {/* Renkli güven çubuğu */}
-              <div style={S.barTrack}>
-                <div style={{ ...S.barFill, width: `${Math.round(sel.sig.strength * 100)}%`,
-                  background: CONF_COLOR[sel.sig.confidence] }} />
-              </div>
-
-              {/* Basit fiyat grafiği (sparkline) */}
-              <Sparkline closes={sel.closes} up={sel.change >= 0} />
-
-              {sel.sig.stop != null && (
-                <div style={S.tpGrid}>
-                  <div style={S.tpCell}><div style={S.tpKey}>Giriş</div><div style={S.tpVal}>{fmtPrice(sel.sig.price)}</div></div>
-                  <div style={S.tpCell}><div style={S.tpKey}>Stop-Loss (ATR+swing)</div><div style={{ ...S.tpVal, color: "#ff4d6d" }}>{fmtPrice(sel.sig.stop)}</div></div>
-                  <div style={S.tpCell}><div style={S.tpKey}>Hedef 1</div><div style={{ ...S.tpVal, color: "#00e08a" }}>{fmtPrice(sel.sig.tp1)}</div></div>
-                  <div style={S.tpCell}><div style={S.tpKey}>Hedef 2</div><div style={{ ...S.tpVal, color: "#00e08a" }}>{fmtPrice(sel.sig.tp2)}</div></div>
-                  <div style={S.tpCell}><div style={S.tpKey}>R/Ö (TP1 · TP2)</div><div style={S.tpVal}>
-                    {sel.sig.rr != null ? `1:${sel.sig.rr.toFixed(1)}` : "—"}{sel.sig.rr2 != null ? ` · 1:${sel.sig.rr2.toFixed(1)}` : ""}
-                  </div></div>
-                </div>
-              )}
-              {sel.sig.stop != null && sel.sig.verdict === "BEKLE" && (
-                <div style={{ ...S.signalNote, marginTop: 6 }}>
-                  ℹ Yukarıdaki seviyeler REFERANSTIR — şu an aktif sinyal yok (BEKLE). Eğilim {sel.sig.score > 0 ? "hafif yukarı" : "hafif aşağı"} ama
-                  koşullar işlem için yeterince net değil. Bu seviyeler "işleme girersem nerede dururum" sorusunun cevabıdır, girme daveti değil.
-                </div>
-              )}
-
-              <div style={S.reasonsTitle}>Sinyal Nedenleri</div>
-              <div style={S.reasonsGrid}>
-                {sel.sig.reasons.map((r, i) => (
-                  <div key={i} style={S.reasonItem}>
-                    <span style={{ color: r.includes("aşırı satım") || r.includes("yukarı") || r.includes("pozitif") || r.includes("alt Bollinger") ? "#00e08a" : "var(--text3)" }}>•</span> {r}
-                  </div>
-                ))}
-              </div>
-              {/* Haber riski satırı (opsiyonel — veri yoksa gösterilmez) */}
-              {sel.newsRisk && (
-                <div style={{ marginTop: 10, fontSize: 12, color: "var(--text2)" }}>
-                  Haber riski: <span style={{ fontWeight: 700, color: sel.newsRisk.level === "yüksek" ? "#ff4d6d" : sel.newsRisk.level === "orta" ? "#f0a030" : "#00e08a" }}>
-                    {sel.newsRisk.level.toUpperCase()}</span> <span style={{ color: "var(--text4)" }}>· {sel.newsRisk.reason}</span>
-                </div>
-              )}
-            </div>
-
-            {/* ===== TÜREV PİYASA ANALİZİ (opsiyonel — Binance vadeli verisi varsa) ===== */}
-            {!sel.derivative && (
-              <div style={{ ...S.signalNote, marginTop: 14, padding: "10px 12px", border: "1px solid var(--border2)", borderRadius: 10 }}>
-                ⚠ Türev verisine (funding, açık pozisyon, long/short) şu an ulaşılamıyor. Bulunduğun
-                ülkeden Binance vadeli uçları engellenmiş olabilir — Birleşik Krallık'ta bu yaygındır ve
-                hesabının hangi ülkede açıldığından bağımsızdır; önemli olan tarayıcının eriştiği ağdır.
-                Sinyal, spot veriyle çalışmaya devam eder; sadece türev bağlamı eksik kalır.
-              </div>
-            )}
-            {sel.derivative && sel.derivAnalysis && (
-              <div style={{ ...S.signalBox, borderColor: "var(--border2)", marginTop: 14 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-                  <div style={{ fontSize: 13, fontWeight: 800, color: "var(--text2)", letterSpacing: 0.5 }}>TÜREV PİYASA ANALİZİ</div>
-                  <span style={{ ...S.badge,
-                    color: sel.derivAnalysis.derivativeRisk === "yüksek" ? "#ff4d6d" : sel.derivAnalysis.derivativeRisk === "orta" ? "#f0a030" : "#00e08a",
-                    borderColor: sel.derivAnalysis.derivativeRisk === "yüksek" ? "#ff4d6d" : sel.derivAnalysis.derivativeRisk === "orta" ? "#f0a030" : "#00e08a" }}>
-                    Risk: {sel.derivAnalysis.derivativeRisk.toUpperCase()}
-                  </span>
-                </div>
-                <div style={S.tpGrid}>
-                  <div style={S.tpCell}><div style={S.tpKey}>Funding</div>
-                    <div style={S.tpVal}>{sel.derivative.funding ? (sel.derivative.funding.rate * 100).toFixed(3) + "%" : "—"}</div></div>
-                  <div style={S.tpCell}><div style={S.tpKey}>OI değişimi</div>
-                    <div style={{ ...S.tpVal, color: sel.derivative.oiHist ? (sel.derivative.oiHist.changePct >= 0 ? "#00e08a" : "#ff4d6d") : "var(--text0)" }}>
-                      {sel.derivative.oiHist ? (sel.derivative.oiHist.changePct >= 0 ? "+" : "") + sel.derivative.oiHist.changePct.toFixed(1) + "%" : "—"}</div></div>
-                  <div style={S.tpCell}><div style={S.tpKey}>Long/Short</div>
-                    <div style={S.tpVal}>{sel.derivative.lsr != null ? sel.derivative.lsr.toFixed(2) : "—"}</div></div>
-                  <div style={S.tpCell}><div style={S.tpKey}>Bid baskısı</div>
-                    <div style={S.tpVal}>{sel.derivative.ob ? sel.derivative.ob.bidPct.toFixed(0) + "%" : "—"}</div></div>
-                </div>
-                <div style={{ marginTop: 10 }}>
-                  {sel.derivAnalysis.reasons.map((r, i) => (
-                    <div key={i} style={{ fontSize: 11.5, color: "var(--text2)", padding: "3px 0" }}>· {r}</div>
-                  ))}
-                </div>
-                <div style={{ ...S.signalNote, marginTop: 8 }}>
-                  Türev verileri (Binance vadeli piyasa) yardımcı bağlamdır; güveni hafif
-                  güçlendirir/zayıflatır ama tek başına AL/SAT üretmez. Yatırım tavsiyesi değildir.
-                </div>
-              </div>
-            )}
-
-            {/* ===== AI YORUMU (opsiyonel — istenince çalışır) ===== */}
-            <AISummary base={selected} data={sel} />
-          </div>
-        )}
+        {/* Seçili coin: grafik + sinyal kutusu (ortak bileşen) */}
+        <CoinDetail sel={sel} selected={selected} interval={interval} setIntervalSel={setIntervalSel} />
 
         {/* Trend coinler — en altta, keşif amaçlı */}
         <TrendCoins onAddCoin={addSymbol} watch={watch} />
@@ -2895,6 +2923,9 @@ export default function App() {
             </div>
           ))}
         </div>
+
+        {/* Tıklanan coinin grafiği ve sinyal detayı — listenin hemen altında */}
+        <CoinDetail sel={sel} selected={selected} interval={interval} setIntervalSel={setIntervalSel} />
 
         {/* Coin ekle */}
         <div style={S.card}>
