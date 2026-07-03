@@ -406,7 +406,9 @@ function buildSignal(input) {
   const atr = isOhlc ? calcATR(input) : null;
   const vol = atr != null ? atr : calcVolatility(c); // ATR yoksa eski ölçüye düş
   let stop = null, tp1 = null, tp2 = null, rr = null, rr2 = null;
-  if (vol != null && verdict !== "BEKLE" && score !== 0) {
+  // Seviyeler yön oluştuğu sürece (skor ≠ 0) hesaplanır — BEKLE'de bile referans
+  // olarak gösterilir; arayüz BEKLE'deyken bunun işlem önerisi olmadığını belirtir.
+  if (vol != null && score !== 0) {
     const dir = score > 0 ? 1 : -1;
     let structStop = null;
     if (isOhlc && input.length >= 10) {
@@ -2754,6 +2756,12 @@ export default function App() {
                   <div style={S.tpCell}><div style={S.tpKey}>R/Ö (TP1 · TP2)</div><div style={S.tpVal}>
                     {sel.sig.rr != null ? `1:${sel.sig.rr.toFixed(1)}` : "—"}{sel.sig.rr2 != null ? ` · 1:${sel.sig.rr2.toFixed(1)}` : ""}
                   </div></div>
+                </div>
+              )}
+              {sel.sig.stop != null && sel.sig.verdict === "BEKLE" && (
+                <div style={{ ...S.signalNote, marginTop: 6 }}>
+                  ℹ Yukarıdaki seviyeler REFERANSTIR — şu an aktif sinyal yok (BEKLE). Eğilim {sel.sig.score > 0 ? "hafif yukarı" : "hafif aşağı"} ama
+                  koşullar işlem için yeterince net değil. Bu seviyeler "işleme girersem nerede dururum" sorusunun cevabıdır, girme daveti değil.
                 </div>
               )}
 
