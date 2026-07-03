@@ -889,7 +889,7 @@ function CoinLogo({ base, size = 34 }) {
   );
 }
 
-function Sparkline({ closes, up }) {
+function Sparkline({ closes, up, height = 56, margin = "10px 0 4px" }) {
   if (!closes || closes.length < 2) return null;
   const pts = closes.slice(-50);
   const min = Math.min(...pts), max = Math.max(...pts);
@@ -903,7 +903,7 @@ function Sparkline({ closes, up }) {
   const color = up ? "#00e08a" : "#ff4d6d";
   return (
     <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none"
-      style={{ width: "100%", height: 56, margin: "10px 0 4px", display: "block" }}>
+      style={{ width: "100%", height: height, margin: margin, display: "block" }}>
       <path d={path} fill="none" stroke={color} strokeWidth="1" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
     </svg>
   );
@@ -1204,6 +1204,69 @@ function CoinDetail({ sel, selected, interval, setIntervalSel }) {
         )}
 
     </>
+  );
+}
+
+// ── TradingView grafik penceresi ────────────────────────────
+// Coine tıklanınca tam ekrana yakın, profesyonel grafik açar (TradingView embed).
+const TV_PREFIX = { Binance: "BINANCE", MEXC: "MEXC", Gate: "GATEIO", Bybit: "BYBIT" };
+const TV_IV = { "15m": "15", "1h": "60", "4h": "240", "1d": "D" };
+function ChartModal({ base, ex, interval, onClose }) {
+  const theme = typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+  const prefix = TV_PREFIX[ex] || "BINANCE";
+  const url = `https://s.tradingview.com/widgetembed/?symbol=${prefix}%3A${base}USDT&interval=${TV_IV[interval] || "240"}` +
+    `&theme=${theme}&style=1&locale=tr&hide_side_toolbar=0&allow_symbol_change=0&saveimage=0&withdateranges=1`;
+  // ESC ile kapanma + arka plan kaydırmayı kilitle
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = prev; };
+  }, [onClose]);
+  return (
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.72)",
+      zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 10 }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ width: "min(1000px, 96vw)", background: "var(--bg1)",
+        border: "1px solid var(--border2)", borderRadius: 14, overflow: "hidden", display: "flex", flexDirection: "column" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 14px",
+          borderBottom: "1px solid var(--border1)" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 15 }}>
+            <CoinLogo base={base} size={22} /> {base}/USDT
+            <span style={{ fontSize: 10, color: "var(--text4)", fontWeight: 500 }}>TradingView</span>
+          </div>
+          <button className="chip" onClick={onClose} style={{ ...S.filterChip, borderColor: "#ff4d6d", color: "#ff4d6d" }}>✕ Kapat</button>
+        </div>
+        <iframe title={`${base} grafik`} src={url} style={{ width: "100%", height: "min(62vh, 560px)", border: 0, display: "block" }} />
+      </div>
+    </div>
+  );
+}
+
+// Portföy mini grafiği: son 30 günlük kapanışlardan küçük çizgi. Sonuçlar 10 dk önbelleklenir.
+const _sparkCache = {};
+function MiniChart({ base, onClick }) {
+  const [closes, setCloses] = useState(_sparkCache[base] && Date.now() - _sparkCache[base].t < 600000 ? _sparkCache[base].c : null);
+  useEffect(() => {
+    let alive = true;
+    if (closes) return;
+    (async () => {
+      try {
+        const { ohlc } = await resolveExchange(base, "1d");
+        const c = ohlc.slice(-30).map((d) => d.close);
+        _sparkCache[base] = { c, t: Date.now() };
+        if (alive) setCloses(c);
+      } catch (e) {}
+    })();
+    return () => { alive = false; };
+    // eslint-disable-next-line
+  }, [base]);
+  return (
+    <div onClick={onClick} style={{ width: 88, height: 34, cursor: onClick ? "pointer" : "default", flexShrink: 0 }}
+      title="Grafiği aç">
+      {closes ? <Sparkline closes={closes} up={closes[closes.length - 1] >= closes[0]} height={34} margin={0} />
+        : <div style={{ width: "100%", height: "100%", background: "var(--border1)", borderRadius: 6, opacity: 0.4 }} />}
+    </div>
   );
 }
 
@@ -1652,7 +1715,7 @@ function fmtCur(amount, cur, rates) {
   return `${CUR_SYM[cur]}${v.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 }
 
-function Portfolio({ tx, setTx, rates }) {
+function Portfolio({ tx, setTx, rates, onOpenChart }) {
   const [prices, setPrices] = useState({});
   const [loading, setLoading] = useState(false);
   const [cur, setCur] = useState("USD");
@@ -1865,6 +1928,10 @@ function Portfolio({ tx, setTx, rates }) {
                 </div>
               </>
             ) : <span style={{ color: "var(--text4)" }}>—</span>}
+          </div>
+          {/* Mini grafik (30 gün) — dar ekranda gizlenir */}
+          <div className="pf-mini" style={{ flex: "0 0 92px", display: "flex", justifyContent: "center" }}>
+            <MiniChart base={p.coin} onClick={() => onOpenChart && onOpenChart(p.coin)} />
           </div>
           {/* Sağ: güncel fiyat */}
           <div style={{ flex: "0 0 90px", textAlign: "right", fontSize: 13, fontWeight: 700 }}>
@@ -2471,6 +2538,7 @@ export default function App() {
   const [sortMode, setSortMode] = useState("default");
   const [filterMode, setFilterMode] = useState("all");
   const [tab, setTab] = useState("piyasa");
+  const [chartCoin, setChartCoin] = useState(null); // TradingView penceresi için
 
   // Sekme başlığı ve favicon — koddan ayarlanır, index.html'e bağımlı değil
   useEffect(() => {
@@ -2753,6 +2821,7 @@ export default function App() {
         input:focus{outline:none;border-color:#5b8def}
         .strip{cursor:pointer;transition:border-color .15s}
         .strip:hover{border-color:var(--border3)}
+        @media(max-width:560px){.pf-mini{display:none}}
         .strip-scroll{display:flex;gap:10px;overflow-x:auto;padding-bottom:6px;}
         .strip-scroll::-webkit-scrollbar{height:5px}
         .strip-scroll::-webkit-scrollbar-thumb{background:var(--border2);border-radius:3px}
@@ -2824,6 +2893,11 @@ export default function App() {
             <span className="live-dot" />
           </div>
         </header>
+
+        {chartCoin && (
+          <ChartModal base={chartCoin} ex={rows[chartCoin] ? rows[chartCoin].ex : null}
+            interval={interval.v} onClose={() => setChartCoin(null)} />
+        )}
 
         <div className="layout">
           {/* Sol menü (geniş ekran) */}
@@ -2908,7 +2982,7 @@ export default function App() {
           {watch.length === 0 && <div style={S.muted}>Aşağıdan coin ekle.</div>}
           {watch.length > 0 && displayList.length === 0 && <div style={S.muted}>Bu filtreye uyan coin yok.</div>}
           {displayList.map(({ base, d }) => (
-            <div key={base} className="row" style={S.lrow} onClick={() => setSelected(base)}>
+            <div key={base} className="row" style={S.lrow} onClick={() => { setSelected(base); setChartCoin(base); }}>
               <div style={{ flex: "0 0 84px", fontWeight: 700, color: selected === base ? "#5b8def" : "var(--text0)", display: "flex", alignItems: "center", gap: 7 }}>
                 <CoinLogo base={base} size={20} />{base}
               </div>
@@ -2923,9 +2997,6 @@ export default function App() {
             </div>
           ))}
         </div>
-
-        {/* Tıklanan coinin grafiği ve sinyal detayı — listenin hemen altında */}
-        <CoinDetail sel={sel} selected={selected} interval={interval} setIntervalSel={setIntervalSel} />
 
         {/* Coin ekle */}
         <div style={S.card}>
@@ -2944,7 +3015,7 @@ export default function App() {
 
           {/* ===== PORTFÖY SEKMESİ ===== */}
           {tab === "portfoy" && (<>
-        <Portfolio tx={tx} setTx={setTx} rates={rates} />
+        <Portfolio tx={tx} setTx={setTx} rates={rates} onOpenChart={(c) => setChartCoin(c)} />
           </>)}
 
           {/* ===== HABERLER SEKMESİ ===== */}
