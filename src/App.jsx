@@ -1693,6 +1693,12 @@ function Portfolio({ tx, setTx, rates }) {
   const [loading, setLoading] = useState(false);
   const [cur, setCur] = useState("USD");
   const [history, setHistory] = useState(null); // portföy geçmiş değer serisi
+  const [sortKey, setSortKey] = useState("value"); // value | pnl | price
+  const [sortDir, setSortDir] = useState(-1);      // -1 azalan, 1 artan
+  const clickSort = (k) => {
+    if (sortKey === k) setSortDir((d) => -d);       // aynı sütuna tıkla → yön değişir
+    else { setSortKey(k); setSortDir(-1); }         // yeni sütun → azalanla başla
+  };
   // yeni işlem formu
   const [fCoin, setFCoin] = useState("");
   const [fType, setFType] = useState("buy");
@@ -1797,8 +1803,14 @@ function Portfolio({ tx, setTx, rates }) {
   });
   const totalPnl = totalValue - totalCost;
   const totalPnlPct = totalCost > 0 ? (totalPnl / totalCost) * 100 : 0;
-  // CoinStats varsayılanı: en değerli varlık en üstte (fiyatı henüz gelmeyenler en altta)
-  posList.sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
+  // Sıralama: seçili sütuna göre (varsayılan: değere göre azalan, CoinStats gibi).
+  // Verisi henüz gelmeyenler her durumda en altta kalır.
+  const sortVal = (p) =>
+    sortKey === "pnl" ? (p.pnl ?? -Infinity)
+    : sortKey === "price" ? (prices[p.coin] ?? -Infinity)
+    : (p.value ?? -Infinity);
+  posList.sort((a, b) => (sortVal(b) - sortVal(a)) * (sortDir === -1 ? 1 : -1));
+  const arrow = (k) => (sortKey === k ? (sortDir === -1 ? " ▼" : " ▲") : "");
 
   return (
     <div style={S.card}>
@@ -1865,10 +1877,16 @@ function Portfolio({ tx, setTx, rates }) {
 
       {/* Sütun başlıkları */}
       {posList.length > 0 && (
-        <div style={{ display: "flex", alignItems: "center", padding: "0 4px 8px", fontSize: 10.5, color: "var(--text4)", letterSpacing: 0.5 }}>
-          <div style={{ flex: "1 1 auto" }}>TOPLAM MİKTAR</div>
-          <div style={{ flex: "0 0 118px", textAlign: "center" }}>GERÇEKLEŞMEYEN</div>
-          <div style={{ flex: "0 0 104px", textAlign: "right" }}>FİYAT</div>
+        <div style={{ display: "flex", alignItems: "center", padding: "0 4px 8px", fontSize: 10.5, color: "var(--text4)", letterSpacing: 0.5, userSelect: "none" }}>
+          <div onClick={() => clickSort("value")} title="Değere göre sırala"
+            style={{ flex: "1 1 auto", textAlign: "left", cursor: "pointer", color: sortKey === "value" ? "var(--text2)" : "var(--text4)" }}>
+            TOPLAM MİKTAR{arrow("value")}</div>
+          <div onClick={() => clickSort("pnl")} title="Kâr/zarara göre sırala"
+            style={{ flex: "0 0 118px", textAlign: "center", cursor: "pointer", color: sortKey === "pnl" ? "var(--text2)" : "var(--text4)" }}>
+            GERÇEKLEŞMEYEN{arrow("pnl")}</div>
+          <div onClick={() => clickSort("price")} title="Fiyata göre sırala"
+            style={{ flex: "0 0 104px", textAlign: "right", cursor: "pointer", color: sortKey === "price" ? "var(--text2)" : "var(--text4)" }}>
+            FİYAT{arrow("price")}</div>
         </div>
       )}
 
