@@ -1470,8 +1470,8 @@ function TrendCoins({ onAddCoin, watch }) {
                   setAddMsg(r.ok ? `${r.msg} — İzleme sekmesinde hazır` : r.msg);
                 }}
                 style={{ ...S.trendChip, cursor: "pointer", opacity: already ? 0.5 : 1,
-                  display: "inline-flex", alignItems: "center", gap: 4 }}>
-                {already ? "✓" : "+"} {t}
+                  display: "inline-flex", alignItems: "center", gap: 5 }}>
+                <CoinLogo base={t} size={15} /> {already ? "✓" : "+"} {t}
               </button>
             );
           })}
@@ -2161,7 +2161,8 @@ function Portfolio({ tx, setTx, rates }) {
               <span style={{ ...S.badge, color: t.type === "buy" ? "#00e08a" : "#ff4d6d", borderColor: t.type === "buy" ? "#00e08a" : "#ff4d6d", fontSize: 10 }}>
                 {t.type === "buy" ? "AL" : "SAT"}
               </span>
-              <span style={{ fontWeight: 700, flex: "0 0 46px" }}>{t.coin}</span>
+              <span style={{ fontWeight: 700, flex: "0 0 72px", display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <CoinLogo base={t.coin} size={18} /> {t.coin}</span>
               <span style={{ flex: 1, color: "var(--text2)" }}>{t.amount.toLocaleString("en-US", { maximumFractionDigits: 6 })} × {fmtPrice(t.price)}</span>
               <span style={{ fontSize: 10, color: "var(--text4)" }}>{new Date(t.ts).toLocaleDateString("tr-TR")}</span>
               <button onClick={() => removeTx(t.id)} style={S.removeBtn} className="chip">✕</button>
@@ -2270,7 +2271,8 @@ function RiskScanner() {
       {data && flags && (
         <div style={{ marginTop: 14 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-            <span style={{ fontWeight: 700, fontSize: 15 }}>{data.symbol.toUpperCase()} — {data.name}</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 15 }}>
+              <CoinLogo base={data.symbol.toUpperCase()} size={24} /> {data.symbol.toUpperCase()} — {data.name}</span>
             {overall && <span style={{ ...S.badge, color: overall.color, borderColor: overall.color }}>{overall.label}</span>}
           </div>
 
@@ -2496,9 +2498,11 @@ function BacktestPanel() {
 
           <div style={{ marginTop: 12 }}>
             {res.trades.slice(-20).reverse().map((t, i) => (
-              <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "5px 0",
+              <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "5px 0",
                 borderBottom: "1px solid var(--border1)", fontSize: 12 }}>
-                <span style={{ color: t.verdict === "AL" ? "#00e08a" : "#ff4d6d", fontWeight: 700, minWidth: 34 }}>{t.verdict}</span>
+                <span style={{ fontWeight: 700, minWidth: 64, display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <CoinLogo base={coin.trim().toUpperCase() || "BTC"} size={16} />
+                  <span style={{ color: t.verdict === "AL" ? "#00e08a" : "#ff4d6d" }}>{t.verdict}</span></span>
                 <span style={{ color: "var(--text3)" }}>{fmtT(t.time)}</span>
                 <span style={{ color: J_COLOR[t.status] }}>{t.status}</span>
                 <span style={{ color: colorPct(t.resultPct), fontWeight: 700, minWidth: 70, textAlign: "right" }}>
@@ -2583,7 +2587,8 @@ function SignalJournal({ user }) {
               <div style={{ fontSize: 11, fontWeight: 800, color: "var(--text3)", letterSpacing: 0.5, marginBottom: 6 }}>COİN BAZLI BAŞARI</div>
               {stats.byCoin.slice(0, 8).map((g) => (
                 <div key={g.key} style={{ display: "flex", justifyContent: "space-between", fontSize: 12, padding: "3px 0", borderBottom: "1px solid var(--border1)" }}>
-                  <span style={{ color: "var(--text1)", fontWeight: 600 }}>{g.key} <span style={{ color: "var(--text4)" }}>({g.n})</span></span>
+                  <span style={{ color: "var(--text1)", fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    <CoinLogo base={g.key} size={16} /> {g.key} <span style={{ color: "var(--text4)" }}>({g.n})</span></span>
                   <span style={{ color: g.hit == null ? "var(--text3)" : g.hit >= 50 ? "#00e08a" : "#ff4d6d" }}>
                     {g.hit == null ? "—" : `%${g.hit.toFixed(0)}`} · ort {g.avg >= 0 ? "+" : ""}{g.avg.toFixed(1)}%</span>
                 </div>
@@ -2603,8 +2608,9 @@ function SignalJournal({ user }) {
             {recent.map((it) => (
               <div key={it.id} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "6px 0",
                 borderBottom: "1px solid var(--border1)", fontSize: 12.5 }}>
-                <span style={{ color: "var(--text1)", fontWeight: 600, minWidth: 62 }}>{it.base}
-                  <span style={{ color: it.verdict === "AL" ? "#00e08a" : "#ff4d6d", marginLeft: 6 }}>{it.verdict}</span></span>
+                <span style={{ color: "var(--text1)", fontWeight: 600, minWidth: 86, display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <CoinLogo base={it.base} size={18} /> {it.base}
+                  <span style={{ color: it.verdict === "AL" ? "#00e08a" : "#ff4d6d" }}>{it.verdict}</span></span>
                 <span style={{ color: "var(--text3)" }}>{fmtT(it.time)} · {it.iv}</span>
                 <span style={{ color: J_COLOR[it.status] || "var(--text2)", fontWeight: 700, minWidth: 90, textAlign: "right" }}>
                   {it.status}{it.resultPct != null ? ` (${it.resultPct >= 0 ? "+" : ""}${it.resultPct.toFixed(1)}%)` : ""}
