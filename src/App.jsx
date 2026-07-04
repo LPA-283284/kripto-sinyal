@@ -1247,9 +1247,16 @@ function ChartModal({ base, ex, interval, onClose }) {
 // ── Tüm Coinler: piyasa değerine göre ilk 100 (CoinGecko) ──
 // Satıra tıkla → grafik; + → izleme listesine ekle. 2 dk'da bir yenilenir.
 async function fetchTopCoins() {
-  const r = await fetch("https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=100&page=1&sparkline=false&price_change_percentage=24h");
-  if (!r.ok) throw new Error("coingecko");
-  return r.json();
+  // CoinGecko tek sayfada en çok 250 verir → ilk 300 için 2 sayfa çekilir
+  const base = "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&sparkline=false&price_change_percentage=24h";
+  const [r1, r2] = await Promise.all([
+    fetch(`${base}&per_page=250&page=1`),
+    fetch(`${base}&per_page=50&page=2`),
+  ]);
+  if (!r1.ok) throw new Error("coingecko");
+  const p1 = await r1.json();
+  const p2 = r2.ok ? await r2.json() : []; // 2. sayfa gelmezse ilk 250 ile devam
+  return p1.concat(p2);
 }
 function AllCoins({ onOpenChart, onAddCoin, watch }) {
   const [list, setList] = useState(null);
@@ -1278,7 +1285,7 @@ function AllCoins({ onOpenChart, onAddCoin, watch }) {
   return (
     <div style={S.card}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <div style={S.cardHead}>TÜM COİNLER — PİYASA DEĞERİNE GÖRE İLK 100</div>
+        <div style={S.cardHead}>TÜM COİNLER — PİYASA DEĞERİNE GÖRE İLK 300</div>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ara (BTC, ether...)"
           style={{ ...S.input, width: 170, marginBottom: 0 }} />
       </div>
@@ -1299,7 +1306,7 @@ function AllCoins({ onOpenChart, onAddCoin, watch }) {
             <div className="ac-mcap" style={{ flex: "0 0 92px", textAlign: "right" }}>PİYASA DEĞ.</div>
             <div style={{ flex: "0 0 30px" }}></div>
           </div>
-          {filtered.slice(0, 100).map((c) => {
+          {filtered.slice(0, 300).map((c) => {
             const sym = c.symbol.toUpperCase();
             const inWatch = watch && watch.includes(sym);
             const chg = c.price_change_percentage_24h;
