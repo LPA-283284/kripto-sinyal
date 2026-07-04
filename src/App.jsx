@@ -647,6 +647,45 @@ async function fetchCoin(base, interval) {
   return { ohlc, closes, price, change: ((price - prev) / prev) * 100, sig, mtf, ex, derivative, derivAnalysis };
 }
 
+// ── DESTEK / DİRENÇ TESPİTİ ─────────────────────────────────
+// Yöntem: pivot noktaları (çevresindeki k mumdan yüksek tepe / alçak dip),
+// ATR toleransıyla kümeleme, en az 2 dokunuşu olan kümeler seviye sayılır.
+// DÜRÜSTLÜK: bunlar kesin çizgiler değil BÖLGELERDİR; fiyat saygı da duyabilir,
+// delip geçebilir. Dokunuş sayısı arttıkça bölge daha anlamlıdır.
+function findSupportResistance(ohlcWithOpen) {
+  if (!ohlcWithOpen || ohlcWithOpen.length < 60) return null;
+  const data = ohlcWithOpen.slice(0, -1); // açık mumu at
+  const atr = calcATR(data);
+  const price = data[data.length - 1].close;
+  if (atr == null || !price) return null;
+  const k = 3;
+  const pivots = [];
+  for (let i = k; i < data.length - k; i++) {
+    let isH = true, isL = true;
+    for (let j = i - k; j <= i + k; j++) {
+      if (data[j].high > data[i].high) isH = false;
+      if (data[j].low < data[i].low) isL = false;
+      if (!isH && !isL) break;
+    }
+    if (isH) pivots.push(data[i].high);
+    if (isL) pivots.push(data[i].low);
+  }
+  if (pivots.length < 4) return null;
+  // Kümeleme: birbirine 0.75 ATR'den yakın pivotlar aynı bölgeye ait
+  const tol = atr * 0.75;
+  const clusters = [];
+  pivots.sort((a, b) => a - b).forEach((p) => {
+    const c = clusters.find((c) => Math.abs(c.level - p) <= tol);
+    if (c) { c.sum += p; c.touches++; c.level = c.sum / c.touches; }
+    else clusters.push({ level: p, sum: p, touches: 1 });
+  });
+  const valid = clusters.filter((c) => c.touches >= 2);
+  const sup = valid.filter((c) => c.level < price).sort((a, b) => b.level - a.level).slice(0, 3);
+  const res = valid.filter((c) => c.level > price).sort((a, b) => a.level - b.level).slice(0, 3);
+  if (!sup.length && !res.length) return null;
+  return { sup, res, price };
+}
+
 // ── SİNYAL GÜNLÜĞÜ ──────────────────────────────────────────
 // Sistemin dürüstlük ölçüsü: her AL/SAT sinyali kaydedilir, 72 saat içinde
 // TP mi STOP mu önce vurdu diye OTOMATİK değerlendirilir. Böylece
@@ -1156,6 +1195,44 @@ function CoinDetail({ sel, selected, interval, setIntervalSel }) {
                 </div>
               )}
             </div>
+
+            {/* ===== DESTEK / DİRENÇ BÖLGELERİ ===== */}
+            {(() => {
+              const sr = findSupportResistance(sel.ohlc);
+              if (!sr) return null;
+              const dist = (lvl) => ((lvl - sr.price) / sr.price) * 100;
+              const rowStyle = { display: "flex", justifyContent: "space-between", alignItems: "center",
+                padding: "5px 10px", borderRadius: 7, fontSize: 12.5, marginTop: 4 };
+              return (
+                <div style={{ marginTop: 14 }}>
+                  <div style={S.cardHead}>DESTEK / DİRENÇ BÖLGELERİ <span style={{ color: "var(--text4)", fontWeight: 400, letterSpacing: 0 }}>(bu zaman diliminde, pivot analizi)</span></div>
+                  {sr.res.slice().reverse().map((c, i) => (
+                    <div key={"r" + i} style={{ ...rowStyle, background: "rgba(255,77,109,0.07)", border: "1px solid rgba(255,77,109,0.25)" }}>
+                      <span style={{ color: "#ff4d6d", fontWeight: 800 }}>D{sr.res.length - i} · Direnç</span>
+                      <span style={{ fontWeight: 700 }}>{fmtPrice(c.level)}</span>
+                      <span style={{ color: "var(--text3)", fontSize: 11 }}>+{dist(c.level).toFixed(1)}% · {c.touches} dokunuş</span>
+                    </div>
+                  ))}
+                  <div style={{ ...rowStyle, background: "var(--bg1)", border: "1px dashed var(--border3)" }}>
+                    <span style={{ color: "var(--text2)", fontWeight: 700 }}>Şu an</span>
+                    <span style={{ fontWeight: 800 }}>{fmtPrice(sr.price)}</span>
+                    <span style={{ color: "var(--text4)", fontSize: 11 }}>son kapanış</span>
+                  </div>
+                  {sr.sup.map((c, i) => (
+                    <div key={"s" + i} style={{ ...rowStyle, background: "rgba(0,224,138,0.07)", border: "1px solid rgba(0,224,138,0.25)" }}>
+                      <span style={{ color: "#00e08a", fontWeight: 800 }}>S{i + 1} · Destek</span>
+                      <span style={{ fontWeight: 700 }}>{fmtPrice(c.level)}</span>
+                      <span style={{ color: "var(--text3)", fontSize: 11 }}>{dist(c.level).toFixed(1)}% · {c.touches} dokunuş</span>
+                    </div>
+                  ))}
+                  <div style={{ ...S.muted, marginTop: 8, fontSize: 10.5 }}>
+                    Bunlar kesin çizgi değil BÖLGEDİR — fiyatın geçmişte en az 2 kez döndüğü yerler.
+                    Dokunuş sayısı arttıkça bölge güçlenir; ama her bölge eninde sonunda kırılır. Zaman
+                    dilimini değiştirince seviyeler de değişir (1g seviyeleri 15dk'dakilerden önemlidir).
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* ===== TÜREV PİYASA ANALİZİ (opsiyonel — Binance vadeli verisi varsa) ===== */}
             {!sel.derivative && (
