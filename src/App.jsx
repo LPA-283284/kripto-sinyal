@@ -1243,33 +1243,6 @@ function ChartModal({ base, ex, interval, onClose }) {
   );
 }
 
-// Portföy mini grafiği: son 30 günlük kapanışlardan küçük çizgi. Sonuçlar 10 dk önbelleklenir.
-const _sparkCache = {};
-function MiniChart({ base, onClick }) {
-  const [closes, setCloses] = useState(_sparkCache[base] && Date.now() - _sparkCache[base].t < 600000 ? _sparkCache[base].c : null);
-  useEffect(() => {
-    let alive = true;
-    if (closes) return;
-    (async () => {
-      try {
-        const { ohlc } = await resolveExchange(base, "1d");
-        const c = ohlc.slice(-30).map((d) => d.close);
-        _sparkCache[base] = { c, t: Date.now() };
-        if (alive) setCloses(c);
-      } catch (e) {}
-    })();
-    return () => { alive = false; };
-    // eslint-disable-next-line
-  }, [base]);
-  return (
-    <div onClick={onClick} style={{ width: 88, height: 34, cursor: onClick ? "pointer" : "default", flexShrink: 0 }}
-      title="Grafiği aç">
-      {closes ? <Sparkline closes={closes} up={closes[closes.length - 1] >= closes[0]} height={34} margin={0} />
-        : <div style={{ width: "100%", height: "100%", background: "var(--border1)", borderRadius: 6, opacity: 0.4 }} />}
-    </div>
-  );
-}
-
 // Trend Coinler — bağımsız kart (sayfanın altında durur). Coin eklerken sekme
 // DEĞİŞTİRMEZ: kullanıcı olduğu yerde kalır, mesajla bilgilendirilir.
 function TrendCoins({ onAddCoin, watch }) {
@@ -1715,7 +1688,7 @@ function fmtCur(amount, cur, rates) {
   return `${CUR_SYM[cur]}${v.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 }
 
-function Portfolio({ tx, setTx, rates, onOpenChart }) {
+function Portfolio({ tx, setTx, rates }) {
   const [prices, setPrices] = useState({});
   const [loading, setLoading] = useState(false);
   const [cur, setCur] = useState("USD");
@@ -1891,53 +1864,40 @@ function Portfolio({ tx, setTx, rates, onOpenChart }) {
       {posList.length > 0 && (
         <div style={{ display: "flex", alignItems: "center", padding: "0 4px 8px", fontSize: 10, color: "var(--text4)", letterSpacing: 0.5 }}>
           <div style={{ flex: "1 1 auto" }}>VARLIK</div>
-          <div style={{ flex: "0 0 110px", textAlign: "center" }}>KÂR / ZARAR</div>
-          <div style={{ flex: "0 0 90px", textAlign: "right" }}>FİYAT</div>
-          <div style={{ flex: "0 0 24px" }}></div>
+          <div className="pf-price" style={{ flex: "0 0 110px", textAlign: "right" }}>FİYAT</div>
+          <div style={{ flex: "0 0 130px", textAlign: "right" }}>DEĞER</div>
         </div>
       )}
 
-      {/* Pozisyonlar — görseldeki 3 sütunlu düzen */}
+      {/* Pozisyonlar — CoinStats tarzı: sol varlık, orta fiyat, sağ değer + kâr/zarar */}
       {posList.length === 0 && <div style={{ ...S.muted, marginBottom: 12 }}>Henüz pozisyon yok. Aşağıdan işlem ekle.</div>}
       {posList.map((p) => (
         <div key={p.coin} style={S.pfRow}>
-          {/* Sol: amblem + coin + miktar + değer */}
-          <div style={{ display: "flex", alignItems: "center", gap: 10, flex: "1 1 auto", minWidth: 0 }}>
-            <CoinLogo base={p.coin} size={30} />
+          {/* Sol: amblem + coin adı, altında miktar */}
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flex: "1 1 auto", minWidth: 0, overflow: "hidden" }}>
+            <CoinLogo base={p.coin} size={32} />
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontWeight: 700, fontSize: 14 }}>{p.coin}
-                <span style={{ fontSize: 11, color: "var(--text3)", fontWeight: 500, marginLeft: 6 }}>
-                  {p.qty.toLocaleString("en-US", { maximumFractionDigits: 6 })}
-                </span>
+              <div style={{ fontWeight: 700, fontSize: 14, whiteSpace: "nowrap" }}>{p.coin}</div>
+              <div style={{ fontSize: 11.5, color: "var(--text3)", whiteSpace: "nowrap" }}>
+                {p.qty.toLocaleString("en-US", { maximumFractionDigits: 6 })} {p.coin}
               </div>
-              <div style={{ fontSize: 12, color: "var(--text1)", fontWeight: 600 }}>{p.value != null ? fmtCur(p.value, cur, rates) : "—"}</div>
             </div>
           </div>
-          {/* Orta: kâr/zarar renkli kutu */}
-          <div style={{ flex: "0 0 110px", textAlign: "center" }}>
+          {/* Orta: güncel fiyat, altında ort. maliyet — dar ekranda gizlenir */}
+          <div className="pf-price" style={{ flex: "0 0 110px", textAlign: "right", whiteSpace: "nowrap" }}>
+            <div style={{ fontSize: 13, fontWeight: 600 }}>{prices[p.coin] != null ? fmtCur(prices[p.coin], cur, rates) : "—"}</div>
+            <div style={{ fontSize: 10.5, color: "var(--text4)" }}>ort {fmtCur(p.avgCost, cur, rates)}</div>
+          </div>
+          {/* Sağ: toplam değer, altında kâr/zarar */}
+          <div style={{ flex: "0 0 130px", textAlign: "right", whiteSpace: "nowrap" }}>
+            <div style={{ fontSize: 14, fontWeight: 700 }}>{p.value != null ? fmtCur(p.value, cur, rates) : "—"}</div>
             {p.pnl != null ? (
-              <>
-                <div style={{ fontSize: 13, fontWeight: 700, color: p.pnl >= 0 ? "#00e08a" : "#ff4d6d" }}>
-                  {p.pnl >= 0 ? "+" : ""}{fmtCur(p.pnl, cur, rates)}
-                </div>
-                <div style={{ display: "inline-block", fontSize: 11, fontWeight: 800, marginTop: 2,
-                  color: p.pnl >= 0 ? "#00e08a" : "#ff4d6d",
-                  background: p.pnl >= 0 ? "rgba(0,224,138,0.12)" : "rgba(255,77,109,0.12)",
-                  borderRadius: 5, padding: "1px 7px" }}>
-                  {p.pnl >= 0 ? "▲" : "▼"} {Math.abs(p.pnlPct).toFixed(2)}%
-                </div>
-              </>
-            ) : <span style={{ color: "var(--text4)" }}>—</span>}
+              <div style={{ fontSize: 11.5, fontWeight: 700, marginTop: 2, color: p.pnl >= 0 ? "#00e08a" : "#ff4d6d" }}>
+                {p.pnl >= 0 ? "▲" : "▼"} {Math.abs(p.pnlPct).toFixed(2)}%
+                <span style={{ fontWeight: 600, opacity: 0.85 }}> ({p.pnl >= 0 ? "+" : ""}{fmtCur(p.pnl, cur, rates)})</span>
+              </div>
+            ) : <div style={{ fontSize: 11.5, color: "var(--text4)", marginTop: 2 }}>—</div>}
           </div>
-          {/* Mini grafik (30 gün) — dar ekranda gizlenir */}
-          <div className="pf-mini" style={{ flex: "0 0 92px", display: "flex", justifyContent: "center" }}>
-            <MiniChart base={p.coin} onClick={() => onOpenChart && onOpenChart(p.coin)} />
-          </div>
-          {/* Sağ: güncel fiyat */}
-          <div style={{ flex: "0 0 90px", textAlign: "right", fontSize: 13, fontWeight: 700 }}>
-            {prices[p.coin] != null ? fmtCur(prices[p.coin], cur, rates) : "—"}
-          </div>
-          <div style={{ flex: "0 0 24px", textAlign: "right", fontSize: 9.5, color: "var(--text4)" }} title={`ort. maliyet ${fmtCur(p.avgCost, cur, rates)}`}>ⓘ</div>
         </div>
       ))}
 
@@ -2821,7 +2781,7 @@ export default function App() {
         input:focus{outline:none;border-color:#5b8def}
         .strip{cursor:pointer;transition:border-color .15s}
         .strip:hover{border-color:var(--border3)}
-        @media(max-width:560px){.pf-mini{display:none}}
+        @media(max-width:560px){.pf-price{display:none}}
         .strip-scroll{display:flex;gap:10px;overflow-x:auto;padding-bottom:6px;}
         .strip-scroll::-webkit-scrollbar{height:5px}
         .strip-scroll::-webkit-scrollbar-thumb{background:var(--border2);border-radius:3px}
@@ -2879,17 +2839,11 @@ export default function App() {
           </div>
           <div style={S.liveBox}>
             <button className="chip" onClick={() => loadAll()} style={{ ...S.chipSm, borderColor: "#5b8def", color: "#5b8def" }}>⟳</button>
-            <button className="chip" onClick={() => setSoundOn((s) => !s)}
-              style={{ ...S.chipSm, borderColor: soundOn ? "#00e08a" : "var(--border2)", color: soundOn ? "#00e08a" : "var(--text3)" }}>
-              {soundOn ? "🔔" : "🔕"}
-            </button>
             <button className="chip" title="Tema değiştir"
               onClick={() => setTheme((t) => t === "dark" ? "light" : t === "light" ? "system" : "dark")}
               style={{ ...S.chipSm, borderColor: "var(--border2)", color: "var(--text2)" }}>
               {theme === "dark" ? "🌙" : theme === "light" ? "☀️" : "🖥"}
             </button>
-            <button className="chip" title="Çıkış yap" onClick={() => signOut(auth)}
-              style={{ ...S.chipSm, borderColor: "var(--border2)", color: "var(--text3)" }}>⎋</button>
             <span className="live-dot" />
           </div>
         </header>
@@ -3015,7 +2969,7 @@ export default function App() {
 
           {/* ===== PORTFÖY SEKMESİ ===== */}
           {tab === "portfoy" && (<>
-        <Portfolio tx={tx} setTx={setTx} rates={rates} onOpenChart={(c) => setChartCoin(c)} />
+        <Portfolio tx={tx} setTx={setTx} rates={rates} />
           </>)}
 
           {/* ===== HABERLER SEKMESİ ===== */}
@@ -3042,6 +2996,31 @@ export default function App() {
 
           {/* ===== AYARLAR SEKMESİ ===== */}
           {tab === "ayarlar" && (<>
+        {/* Hesap ve bildirim tercihleri */}
+        <div style={S.card}>
+          <div style={S.cardHead}>HESAP VE BİLDİRİM</div>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 0", borderBottom: "1px solid var(--border1)" }}>
+            <div>
+              <div style={{ fontSize: 13.5, fontWeight: 600 }}>Sesli uyarı</div>
+              <div style={{ fontSize: 11, color: "var(--text3)", marginTop: 2 }}>Sinyal değiştiğinde tarayıcıda kısa bip sesi çalar</div>
+            </div>
+            <button className="chip" onClick={() => setSoundOn((v) => !v)}
+              style={{ ...S.filterChip, borderColor: soundOn ? "#00e08a" : "var(--border2)", color: soundOn ? "#00e08a" : "var(--text3)", minWidth: 64 }}>
+              {soundOn ? "Açık" : "Kapalı"}
+            </button>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 0 2px" }}>
+            <div>
+              <div style={{ fontSize: 13.5, fontWeight: 600 }}>Oturum</div>
+              <div style={{ fontSize: 11, color: "var(--text3)", marginTop: 2 }}>{user && user.email ? user.email : "Giriş yapıldı"}</div>
+            </div>
+            <button className="chip" onClick={() => signOut(auth)}
+              style={{ ...S.filterChip, borderColor: "#ff4d6d", color: "#ff4d6d" }}>
+              ⎋ Çıkış yap
+            </button>
+          </div>
+        </div>
+
         <TelegramSetup />
 
         <AISetup />
