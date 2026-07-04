@@ -1797,6 +1797,8 @@ function Portfolio({ tx, setTx, rates }) {
   });
   const totalPnl = totalValue - totalCost;
   const totalPnlPct = totalCost > 0 ? (totalPnl / totalCost) * 100 : 0;
+  // CoinStats varsayılanı: en değerli varlık en üstte (fiyatı henüz gelmeyenler en altta)
+  posList.sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
 
   return (
     <div style={S.card}>
@@ -1819,12 +1821,13 @@ function Portfolio({ tx, setTx, rates }) {
         <div style={{ fontSize: 12, color: "var(--text3)", marginBottom: 4 }}>Toplam Değer</div>
         <div style={{ fontSize: 38, fontWeight: 800, letterSpacing: -1, lineHeight: 1.1 }}>{fmtCur(totalValue, cur, rates)}</div>
         {totalCost > 0 && (
-          <div style={{ display: "inline-flex", alignItems: "center", gap: 8, marginTop: 8 }}>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 8, marginTop: 8 }}
+            title={`Yatırılan: ${fmtCur(totalCost, cur, rates)} · Kâr/Zarar: ${totalPnl >= 0 ? "+" : ""}${fmtCur(totalPnl, cur, rates)}`}>
             <span style={{ fontSize: 15, fontWeight: 700, color: totalPnl >= 0 ? "#00e08a" : "#ff4d6d" }}>
-              {totalPnl >= 0 ? "+" : ""}{fmtCur(totalPnl, cur, rates)}
+              {fmtCur(totalCost, cur, rates)}
             </span>
             <span style={{ fontSize: 12, fontWeight: 800, color: totalPnl >= 0 ? "#00e08a" : "#ff4d6d",
-              background: totalPnl >= 0 ? "rgba(0,224,138,0.12)" : "rgba(255,77,109,0.12)", borderRadius: 6, padding: "2px 8px" }}>
+              background: totalPnl >= 0 ? "rgba(0,224,138,0.14)" : "rgba(255,77,109,0.14)", borderRadius: 6, padding: "2px 8px" }}>
               {totalPnl >= 0 ? "▲" : "▼"} {Math.abs(totalPnlPct).toFixed(2)}%
             </span>
           </div>
@@ -1862,41 +1865,52 @@ function Portfolio({ tx, setTx, rates }) {
 
       {/* Sütun başlıkları */}
       {posList.length > 0 && (
-        <div style={{ display: "flex", alignItems: "center", padding: "0 4px 8px", fontSize: 10, color: "var(--text4)", letterSpacing: 0.5 }}>
-          <div style={{ flex: "1 1 auto" }}>VARLIK</div>
-          <div className="pf-price" style={{ flex: "0 0 110px", textAlign: "right" }}>FİYAT</div>
-          <div style={{ flex: "0 0 130px", textAlign: "right" }}>DEĞER</div>
+        <div style={{ display: "flex", alignItems: "center", padding: "0 4px 8px", fontSize: 10.5, color: "var(--text4)", letterSpacing: 0.5 }}>
+          <div style={{ flex: "1 1 auto" }}>TOPLAM MİKTAR</div>
+          <div style={{ flex: "0 0 118px", textAlign: "center" }}>GERÇEKLEŞMEYEN</div>
+          <div style={{ flex: "0 0 104px", textAlign: "right" }}>FİYAT</div>
         </div>
       )}
 
-      {/* Pozisyonlar — CoinStats tarzı: sol varlık, orta fiyat, sağ değer + kâr/zarar */}
+      {/* Pozisyonlar — CoinStats düzeni:
+          SOL: [ikon] COIN miktar / altında $değer
+          ORTA: gerçekleşmeyen K/Z ($ üstte, % rozeti altta)
+          SAĞ: güncel fiyat */}
       {posList.length === 0 && <div style={{ ...S.muted, marginBottom: 12 }}>Henüz pozisyon yok. Aşağıdan işlem ekle.</div>}
       {posList.map((p) => (
-        <div key={p.coin} style={S.pfRow}>
-          {/* Sol: amblem + coin adı, altında miktar */}
+        <div key={p.coin} style={S.pfRow} title={`ortalama maliyet: ${fmtCur(p.avgCost, cur, rates)}`}>
+          {/* Sol: amblem + "COIN miktar", altında değer */}
           <div style={{ display: "flex", alignItems: "center", gap: 10, flex: "1 1 auto", minWidth: 0, overflow: "hidden" }}>
-            <CoinLogo base={p.coin} size={32} />
+            <CoinLogo base={p.coin} size={34} />
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontWeight: 700, fontSize: 14, whiteSpace: "nowrap" }}>{p.coin}</div>
-              <div style={{ fontSize: 11.5, color: "var(--text3)", whiteSpace: "nowrap" }}>
-                {p.qty.toLocaleString("en-US", { maximumFractionDigits: 6 })} {p.coin}
+              <div style={{ fontSize: 14.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                <span style={{ fontWeight: 800 }}>{p.coin}</span>{" "}
+                <span style={{ fontWeight: 500, color: "var(--text2)" }}>{p.qty.toLocaleString("en-US", { maximumFractionDigits: 6 })}</span>
+              </div>
+              <div style={{ fontSize: 12.5, color: "var(--text3)", marginTop: 2, whiteSpace: "nowrap" }}>
+                {p.value != null ? fmtCur(p.value, cur, rates) : "—"}
               </div>
             </div>
           </div>
-          {/* Orta: güncel fiyat, altında ort. maliyet — dar ekranda gizlenir */}
-          <div className="pf-price" style={{ flex: "0 0 110px", textAlign: "right", whiteSpace: "nowrap" }}>
-            <div style={{ fontSize: 13, fontWeight: 600 }}>{prices[p.coin] != null ? fmtCur(prices[p.coin], cur, rates) : "—"}</div>
-            <div style={{ fontSize: 10.5, color: "var(--text4)" }}>ort {fmtCur(p.avgCost, cur, rates)}</div>
-          </div>
-          {/* Sağ: toplam değer, altında kâr/zarar */}
-          <div style={{ flex: "0 0 130px", textAlign: "right", whiteSpace: "nowrap" }}>
-            <div style={{ fontSize: 14, fontWeight: 700 }}>{p.value != null ? fmtCur(p.value, cur, rates) : "—"}</div>
+          {/* Orta: gerçekleşmeyen kâr/zarar — $ üstte, % rozeti altta */}
+          <div style={{ flex: "0 0 118px", textAlign: "center", whiteSpace: "nowrap" }}>
             {p.pnl != null ? (
-              <div style={{ fontSize: 11.5, fontWeight: 700, marginTop: 2, color: p.pnl >= 0 ? "#00e08a" : "#ff4d6d" }}>
-                {p.pnl >= 0 ? "▲" : "▼"} {Math.abs(p.pnlPct).toFixed(2)}%
-                <span style={{ fontWeight: 600, opacity: 0.85 }}> ({p.pnl >= 0 ? "+" : ""}{fmtCur(p.pnl, cur, rates)})</span>
-              </div>
-            ) : <div style={{ fontSize: 11.5, color: "var(--text4)", marginTop: 2 }}>—</div>}
+              <>
+                <div style={{ fontSize: 13.5, fontWeight: 700, color: p.pnl >= 0 ? "#00e08a" : "#ff4d6d" }}>
+                  {p.pnl >= 0 ? "+" : "-"}{fmtCur(Math.abs(p.pnl), cur, rates)}
+                </div>
+                <div style={{ display: "inline-block", fontSize: 11, fontWeight: 800, marginTop: 3,
+                  color: p.pnl >= 0 ? "#00e08a" : "#ff4d6d",
+                  background: p.pnl >= 0 ? "rgba(0,224,138,0.14)" : "rgba(255,77,109,0.14)",
+                  borderRadius: 5, padding: "2px 7px" }}>
+                  {p.pnl >= 0 ? "▲" : "▼"} {Math.abs(p.pnlPct).toFixed(2)}%
+                </div>
+              </>
+            ) : <span style={{ color: "var(--text4)" }}>—</span>}
+          </div>
+          {/* Sağ: güncel fiyat */}
+          <div style={{ flex: "0 0 104px", textAlign: "right", fontSize: 13.5, fontWeight: 700, whiteSpace: "nowrap" }}>
+            {prices[p.coin] != null ? fmtCur(prices[p.coin], cur, rates) : "—"}
           </div>
         </div>
       ))}
@@ -2781,7 +2795,6 @@ export default function App() {
         input:focus{outline:none;border-color:#5b8def}
         .strip{cursor:pointer;transition:border-color .15s}
         .strip:hover{border-color:var(--border3)}
-        @media(max-width:560px){.pf-price{display:none}}
         .strip-scroll{display:flex;gap:10px;overflow-x:auto;padding-bottom:6px;}
         .strip-scroll::-webkit-scrollbar{height:5px}
         .strip-scroll::-webkit-scrollbar-thumb{background:var(--border2);border-radius:3px}
