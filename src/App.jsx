@@ -882,8 +882,21 @@ function runBacktestOnData(ohlc) {
 const TONE = { buy: "#00e08a", sell: "#ff4d6d", hold: "#f0c040" };
 const CONF_COLOR = { "zayıf": "var(--text3)", "orta": "#f0c040", "güçlü": "#00e08a" };
 const EX_COLOR = { Binance: "#f0b90b", MEXC: "#1972f5", Gate: "#e6486a", Bybit: "#f7a600" };
-const fmtPrice = (p) => p == null ? "—" :
-  `$${p.toLocaleString("en-US", { maximumFractionDigits: p < 1 ? 6 : p < 100 ? 3 : 2 })}`;
+// ── GLOBAL PARA BİRİMİ ──
+// App state'i tarafından senkronlanır; fmtPrice/fmtBig her yerde buna göre çevirir.
+// Kur yoksa (API erişilemedi) USD'ye düşer — asla yanlış rakam göstermez.
+const CUR_SYM = { USD: "$", TRY: "₺", GBP: "£" };
+const CUR_ORDER = ["USD", "TRY", "GBP"];
+const MONEY = { cur: "USD", rates: { USD: 1, TRY: null, GBP: null } };
+const curRate = () => (MONEY.cur === "USD" ? 1 : MONEY.rates[MONEY.cur] || null);
+
+const fmtPrice = (p) => {
+  if (p == null) return "—";
+  const r = curRate();
+  const v = r ? p * r : p;
+  const sym = r ? CUR_SYM[MONEY.cur] : "$";
+  return `${sym}${v.toLocaleString("en-US", { maximumFractionDigits: v < 1 ? 6 : v < 100 ? 3 : 2 })}`;
+};
 
 function beep(tone) {
   try {
@@ -1019,9 +1032,13 @@ function Gauge({ value, label }) {
 
 const fmtBig = (n) => {
   if (n == null) return "—";
-  if (n >= 1e12) return `$${(n / 1e12).toFixed(2)}T`;
-  if (n >= 1e9) return `$${(n / 1e9).toFixed(1)}B`;
-  return `$${n.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+  const r = curRate();
+  const v = r ? n * r : n;
+  const sym = r ? CUR_SYM[MONEY.cur] : "$";
+  if (v >= 1e12) return `${sym}${(v / 1e12).toFixed(2)}T`;
+  if (v >= 1e9) return `${sym}${(v / 1e9).toFixed(2)}B`;
+  if (v >= 1e6) return `${sym}${(v / 1e6).toFixed(1)}M`;
+  return `${sym}${Math.round(v).toLocaleString("en-US")}`;
 };
 
 function MarketOverview() {
@@ -1874,7 +1891,6 @@ async function fetchDailyHistory(base, days = 365) {
   } catch (e) { return null; }
 }
 
-const CUR_SYM = { USD: "$", TRY: "₺", GBP: "£" };
 function fmtCur(amount, cur, rates) {
   if (amount == null) return "—";
   const rate = cur === "USD" ? 1 : (rates && rates[cur]);
@@ -1883,10 +1899,9 @@ function fmtCur(amount, cur, rates) {
   return `${CUR_SYM[cur]}${v.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 }
 
-function Portfolio({ tx, setTx, rates }) {
+function Portfolio({ tx, setTx, rates, cur, setCur }) {
   const [prices, setPrices] = useState({});
   const [loading, setLoading] = useState(false);
-  const [cur, setCur] = useState("USD");
   const [history, setHistory] = useState(null); // portföy geçmiş değer serisi
   const [sortKey, setSortKey] = useState("value"); // value | pnl | price
   const [sortDir, setSortDir] = useState(-1);      // -1 azalan, 1 artan
@@ -2732,6 +2747,8 @@ export default function App() {
   const [filterMode, setFilterMode] = useState("all");
   const [tab, setTab] = useState("piyasa");
   const [chartCoin, setChartCoin] = useState(null); // TradingView penceresi için
+  const [cur, setCur] = useState(() => { try { return localStorage.getItem("pra_cur") || "USD"; } catch (e) { return "USD"; } });
+  useEffect(() => { try { localStorage.setItem("pra_cur", cur); } catch (e) {} }, [cur]);
 
   // Sekme başlığı ve favicon — koddan ayarlanır, index.html'e bağımlı değil
   useEffect(() => {
@@ -2772,6 +2789,8 @@ export default function App() {
     return [];
   });
   const [rates, setRates] = useState({ USD: 1, TRY: null, GBP: null });
+  // Global para birimini senkronla — fmtPrice/fmtBig tüm uygulamada buna göre yazar
+  MONEY.cur = cur; MONEY.rates = rates;
   const prevVerdicts = useRef({});
   const timerRef = useRef(null);
   const fbReady = useRef(false);       // ilk Firebase verisi geldi mi
@@ -3072,6 +3091,11 @@ export default function App() {
           </div>
           <div style={S.liveBox}>
             <button className="chip" onClick={() => loadAll()} style={{ ...S.chipSm, borderColor: "#5b8def", color: "#5b8def" }}>⟳</button>
+            <button className="chip" title="Para birimi (USD/TRY/GBP)"
+              onClick={() => setCur((c) => CUR_ORDER[(CUR_ORDER.indexOf(c) + 1) % CUR_ORDER.length])}
+              style={{ ...S.chipSm, borderColor: "#f0b90b", color: "#f0b90b", fontWeight: 800 }}>
+              {CUR_SYM[cur]}
+            </button>
             <button className="chip" title="Tema değiştir"
               onClick={() => setTheme((t) => t === "dark" ? "light" : t === "light" ? "system" : "dark")}
               style={{ ...S.chipSm, borderColor: "var(--border2)", color: "var(--text2)" }}>
@@ -3202,7 +3226,7 @@ export default function App() {
 
           {/* ===== PORTFÖY SEKMESİ ===== */}
           {tab === "portfoy" && (<>
-        <Portfolio tx={tx} setTx={setTx} rates={rates} />
+        <Portfolio tx={tx} setTx={setTx} rates={rates} cur={cur} setCur={setCur} />
           </>)}
 
           {/* ===== HABERLER SEKMESİ ===== */}
