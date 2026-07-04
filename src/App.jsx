@@ -63,6 +63,7 @@ const SUBTABS = {
   piyasa: [
     { id: "genel", label: "Genel" },
     { id: "izleme", label: "İzleme" },
+    { id: "coinler", label: "Tüm Coinler" },
     { id: "haberler", label: "Haberler" },
   ],
   araclar: [
@@ -1239,6 +1240,116 @@ function ChartModal({ base, ex, interval, onClose }) {
         </div>
         <iframe title={`${base} grafik`} src={url} style={{ width: "100%", height: "min(62vh, 560px)", border: 0, display: "block" }} />
       </div>
+    </div>
+  );
+}
+
+// ── Tüm Coinler: piyasa değerine göre ilk 100 (CoinGecko) ──
+// Satıra tıkla → grafik; + → izleme listesine ekle. 2 dk'da bir yenilenir.
+async function fetchTopCoins() {
+  const r = await fetch("https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=100&page=1&sparkline=false&price_change_percentage=24h");
+  if (!r.ok) throw new Error("coingecko");
+  return r.json();
+}
+function AllCoins({ onOpenChart, onAddCoin, watch }) {
+  const [list, setList] = useState(null);
+  const [err, setErr] = useState(false);
+  const [q, setQ] = useState("");
+  const [addMsg, setAddMsg] = useState("");
+
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try { const j = await fetchTopCoins(); if (alive) { setList(j); setErr(false); } }
+      catch (e) { if (alive && !list) setErr(true); }
+    };
+    load();
+    const id = setInterval(load, 2 * 60 * 1000);
+    return () => { alive = false; clearInterval(id); };
+    // eslint-disable-next-line
+  }, []);
+
+  const filtered = list ? list.filter((c) => {
+    const t = q.trim().toLowerCase();
+    if (!t) return true;
+    return c.symbol.toLowerCase().includes(t) || c.name.toLowerCase().includes(t);
+  }) : [];
+
+  return (
+    <div style={S.card}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <div style={S.cardHead}>TÜM COİNLER — PİYASA DEĞERİNE GÖRE İLK 100</div>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ara (BTC, ether...)"
+          style={{ ...S.input, width: 170, marginBottom: 0 }} />
+      </div>
+      {addMsg && <div style={{ ...S.muted, fontSize: 11, marginTop: 6 }}>{addMsg}</div>}
+
+      {err && <div style={{ color: "#ff4d6d", marginTop: 10, fontSize: 12.5 }}>Liste alınamadı (CoinGecko yanıt vermedi). Birazdan tekrar dener.</div>}
+      {!list && !err && <div style={{ ...S.muted, marginTop: 10 }}>Yükleniyor…</div>}
+
+      {list && (
+        <>
+          {/* Sütun başlıkları */}
+          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 4px 8px",
+            fontSize: 10.5, color: "var(--text4)", letterSpacing: 0.5 }}>
+            <div style={{ flex: "0 0 26px", textAlign: "left" }}>#</div>
+            <div style={{ flex: "1 1 auto", textAlign: "left" }}>COİN</div>
+            <div style={{ flex: "0 0 96px", textAlign: "right" }}>FİYAT</div>
+            <div style={{ flex: "0 0 64px", textAlign: "right" }}>24S</div>
+            <div className="ac-mcap" style={{ flex: "0 0 92px", textAlign: "right" }}>PİYASA DEĞ.</div>
+            <div style={{ flex: "0 0 30px" }}></div>
+          </div>
+          {filtered.slice(0, 100).map((c) => {
+            const sym = c.symbol.toUpperCase();
+            const inWatch = watch && watch.includes(sym);
+            const chg = c.price_change_percentage_24h;
+            return (
+              <div key={c.id} className="row" onClick={() => onOpenChart(sym)}
+                style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 4px",
+                  borderBottom: "1px solid var(--border0)", cursor: "pointer" }}>
+                <div style={{ flex: "0 0 26px", fontSize: 11, color: "var(--text4)", textAlign: "left" }}>{c.market_cap_rank}</div>
+                <div style={{ flex: "1 1 auto", minWidth: 0, display: "flex", alignItems: "center", gap: 8, overflow: "hidden" }}>
+                  <img src={c.image} alt="" width={26} height={26} style={{ borderRadius: "50%", flexShrink: 0 }} />
+                  <div style={{ minWidth: 0, textAlign: "left" }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 700, whiteSpace: "nowrap" }}>{sym}</div>
+                    <div style={{ fontSize: 10.5, color: "var(--text4)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{c.name}</div>
+                  </div>
+                </div>
+                <div style={{ flex: "0 0 96px", textAlign: "right", fontSize: 13, fontWeight: 700, whiteSpace: "nowrap" }}>
+                  {fmtPrice(c.current_price)}
+                </div>
+                <div style={{ flex: "0 0 64px", textAlign: "right", fontSize: 12, fontWeight: 700,
+                  color: chg == null ? "var(--text4)" : chg >= 0 ? "#00e08a" : "#ff4d6d", whiteSpace: "nowrap" }}>
+                  {chg == null ? "—" : `${chg >= 0 ? "+" : ""}${chg.toFixed(1)}%`}
+                </div>
+                <div className="ac-mcap" style={{ flex: "0 0 92px", textAlign: "right", fontSize: 11.5, color: "var(--text2)", whiteSpace: "nowrap" }}>
+                  {fmtBig(c.market_cap)}
+                </div>
+                <div style={{ flex: "0 0 30px", textAlign: "right" }}>
+                  <button className="chip" title={inWatch ? "Zaten izlemede" : "İzlemeye ekle"}
+                    onClick={async (e) => {
+                      e.stopPropagation();
+                      if (inWatch) { setAddMsg(`${sym} zaten izleme listende`); return; }
+                      setAddMsg(`${sym} ekleniyor…`);
+                      const r = await onAddCoin(sym);
+                      setAddMsg(r.ok ? `${r.msg} — İzleme sekmesinde hazır` : r.msg);
+                    }}
+                    style={{ background: "none", border: "1px solid " + (inWatch ? "var(--border1)" : "var(--border2)"),
+                      color: inWatch ? "var(--text4)" : "#00e08a", borderRadius: 6, width: 24, height: 24,
+                      fontSize: 13, lineHeight: 1, cursor: inWatch ? "default" : "pointer" }}>
+                    {inWatch ? "✓" : "+"}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+          <div style={{ ...S.muted, marginTop: 10, fontSize: 10.5 }}>
+            Kaynak: CoinGecko · satıra tıkla → grafik · + → izleme listesine ekle. Sıralama piyasa
+            değerine göredir; üst sıralarda olmak güvenli, alt sıralarda olmak riskli demek DEĞİLDİR —
+            her coini kendi verisiyle değerlendir.
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -2813,6 +2924,7 @@ export default function App() {
         input:focus{outline:none;border-color:#5b8def}
         .strip{cursor:pointer;transition:border-color .15s}
         .strip:hover{border-color:var(--border3)}
+        @media(max-width:520px){.ac-mcap{display:none}}
         .strip-scroll{display:flex;gap:10px;overflow-x:auto;padding-bottom:6px;}
         .strip-scroll::-webkit-scrollbar{height:5px}
         .strip-scroll::-webkit-scrollbar-thumb{background:var(--border2);border-radius:3px}
@@ -3004,6 +3116,10 @@ export default function App() {
           </>)}
 
           {/* ===== HABERLER SEKMESİ ===== */}
+          {tab === "piyasa" && subtab === "coinler" && (<>
+        <AllCoins onOpenChart={(c) => setChartCoin(c)} onAddCoin={addSymbol} watch={watch} />
+          </>)}
+
           {tab === "piyasa" && subtab === "haberler" && (<>
         <NewsTab watch={watch} />
           </>)}
