@@ -1820,7 +1820,7 @@ const NEWS_PROXY = "https://kripto-haber.gerekligereksiz.workers.dev/"; // Cloud
 // ── AI Yorum (Claude üzerinden, Cloudflare Worker proxy) ──
 // 7/24 sunucu karnesi (Cloudflare Worker) — kurulum: SUNUCU-KURULUM.md
 // Worker'ını kurunca URL'sini buraya yaz, Performans sekmesinde "Sistem Karnesi" belirir.
-const SYSTEM_JOURNAL_URL = ""; // örn: "https://https://kripto-karne.gerekligereksiz.workers.dev/"
+const SYSTEM_JOURNAL_URL = ""; // örn: "https://kripto-karne.SENIN-ADIN.workers.dev/"
 
 const AI_PROXY = "https://kripto-ai.gerekligereksiz.workers.dev/";
 const AI_PASS_KEY = "kripto_ai_pass"; // gizli parola cihazda saklanır, koda gömülmez
@@ -2222,6 +2222,7 @@ function Portfolio({ tx, setTx, rates, cur, setCur }) {
   const [fType, setFType] = useState("buy");
   const [fAmount, setFAmount] = useState("");
   const [fPrice, setFPrice] = useState("");
+  const [fFee, setFFee] = useState("");
   const [fDate, setFDate] = useState(() => new Date().toISOString().slice(0, 10)); // varsayılan bugün
   const [fMsg, setFMsg] = useState("");
 
@@ -2290,9 +2291,10 @@ function Portfolio({ tx, setTx, rates, cur, setCur }) {
     if (!coin || !amount || amount <= 0 || !price || price <= 0) { setFMsg("Coin, miktar ve fiyat gerekli."); return; }
     // seçilen tarihi kullan (yoksa bugün)
     const ts = fDate ? new Date(fDate + "T12:00:00").getTime() : Date.now();
-    const newTx = { id: Date.now() + "-" + Math.random().toString(36).slice(2, 6), coin, type: fType, amount, price, ts };
+    const fee = Math.max(0, parseFloat(fFee) || 0);
+    const newTx = { id: Date.now() + "-" + Math.random().toString(36).slice(2, 6), coin, type: fType, amount, price, fee, ts };
     setTx([...tx, newTx]);
-    setFCoin(""); setFAmount(""); setFPrice(""); setFMsg(`${coin} ${fType === "buy" ? "alımı" : "satışı"} eklendi.`);
+    setFCoin(""); setFAmount(""); setFPrice(""); setFFee(""); setFMsg(`${coin} ${fType === "buy" ? "alımı" : "satışı"} eklendi${fee ? ` (ücret ${fmtPrice(fee)})` : ""}.`);
   };
   const removeTx = (id) => setTx(tx.filter((t) => t.id !== id));
 
@@ -2306,10 +2308,10 @@ function Portfolio({ tx, setTx, rates, cur, setCur }) {
   [...tx].sort((a, b) => (a.ts || 0) - (b.ts || 0)).forEach((t) => {
     if (!positions[t.coin]) positions[t.coin] = { coin: t.coin, qty: 0, cost: 0 };
     const p = positions[t.coin];
-    if (t.type === "buy") { p.qty += t.amount; p.cost += t.amount * t.price; }
-    else { // satış: ortalama maliyetten düş + gerçekleşen kârı kaydet
+    if (t.type === "buy") { p.qty += t.amount; p.cost += t.amount * t.price + (t.fee || 0); } // ücret maliyete dahil
+    else { // satış: ortalama maliyetten düş + gerçekleşen kâr (ücret düşülür)
       const avg = p.qty > 0 ? p.cost / p.qty : 0;
-      const gain = t.amount * (t.price - avg);
+      const gain = t.amount * (t.price - avg) - (t.fee || 0);
       realizedTotal += gain;
       if ((t.ts || 0) >= monthStart) realizedMonth += gain;
       p.qty -= t.amount; p.cost -= t.amount * avg;
@@ -2485,11 +2487,13 @@ function Portfolio({ tx, setTx, rates, cur, setCur }) {
             style={{ ...S.input, marginBottom: 0, flex: "1 1 70px" }} />
           <input value={fPrice} onChange={(e) => setFPrice(e.target.value)} placeholder="Fiyat ($)" inputMode="decimal"
             style={{ ...S.input, marginBottom: 0, flex: "1 1 80px" }} />
+          <input value={fFee} onChange={(e) => setFFee(e.target.value)} placeholder="Ücret ($, ops.)" inputMode="decimal"
+            style={{ ...S.input, marginBottom: 0, flex: "1 1 80px" }} />
           <input value={fDate} onChange={(e) => setFDate(e.target.value)} type="date"
             style={{ ...S.input, marginBottom: 0, flex: "1 1 120px", colorScheme: "dark" }} />
           <button className="chip" onClick={addTx} style={{ ...S.addBtn }}>+ Ekle</button>
         </div>
-        <div style={{ ...S.muted, marginTop: 6, fontSize: 10 }}>Tarih: coini ne zaman aldığın (geçmiş grafik için önemli).</div>
+        <div style={{ ...S.muted, marginTop: 6, fontSize: 10 }}>Tarih: coini ne zaman aldığın (geçmiş grafik için önemli). Ücret: borsa komisyonu — alımda maliyete eklenir, satışta kârdan düşülür.</div>
         {fMsg && <div style={{ ...S.muted, marginTop: 8 }}>{fMsg}</div>}
       </div>
 
@@ -2500,11 +2504,12 @@ function Portfolio({ tx, setTx, rates, cur, setCur }) {
             <div style={S.moKey}>İŞLEM GEÇMİŞİ ({tx.length})</div>
             {tx.length > 0 && (
               <button className="chip" onClick={() => {
-                const rows = [["tarih", "coin", "tip", "miktar", "fiyat_usd", "toplam_usd"]];
+                const rows = [["tarih", "coin", "tip", "miktar", "fiyat_usd", "ucret_usd", "toplam_usd"]];
                 [...tx].sort((a, b) => (a.ts || 0) - (b.ts || 0)).forEach((t) => rows.push([
                   new Date(t.ts || 0).toISOString().slice(0, 10), t.coin,
                   t.type === "buy" ? "ALIM" : "SATIM",
-                  t.amount, t.price, (t.amount * t.price).toFixed(2),
+                  t.amount, t.price, (t.fee || 0).toFixed(2),
+                  (t.amount * t.price + (t.type === "buy" ? 1 : -1) * (t.fee || 0)).toFixed(2),
                 ]));
                 const csv = "\ufeff" + rows.map((r) => r.join(";")).join("\n"); // BOM + ; → Excel TR uyumlu
                 const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
@@ -2521,7 +2526,7 @@ function Portfolio({ tx, setTx, rates, cur, setCur }) {
               </span>
               <span style={{ fontWeight: 700, flex: "0 0 72px", display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <CoinLogo base={t.coin} size={18} /> {t.coin}</span>
-              <span style={{ flex: 1, color: "var(--text2)" }}>{t.amount.toLocaleString("en-US", { maximumFractionDigits: 6 })} × {fmtPrice(t.price)}</span>
+              <span style={{ flex: 1, color: "var(--text2)" }}>{t.amount.toLocaleString("en-US", { maximumFractionDigits: 6 })} × {fmtPrice(t.price)}{t.fee ? <span style={{ color: "var(--text4)", fontSize: 10 }}> +{fmtPrice(t.fee)} ücret</span> : null}</span>
               <span style={{ fontSize: 10, color: "var(--text4)" }}>{new Date(t.ts).toLocaleDateString("tr-TR")}</span>
               <button onClick={() => removeTx(t.id)} style={S.removeBtn} className="chip">✕</button>
             </div>
@@ -3192,6 +3197,7 @@ export default function App() {
   const [cap, setCap] = useState(() => { try { return localStorage.getItem("pra_capital") || ""; } catch (e) { return ""; } });
   const [riskP, setRiskP] = useState(() => { try { return localStorage.getItem("pra_riskpct") || "1"; } catch (e) { return "1"; } });
   const [showOnboard, setShowOnboard] = useState(false);
+  const [notifyAll, setNotifyAll] = useState(false); // false = sadece kaliteli sinyaller (varsayılan)
   const setReady = useRef(false); const setSkip = useRef(false);
 
   // Ayarları Firebase'den dinle (alarm/sermaye/risk artık cihazlar arası aynı)
@@ -3205,6 +3211,7 @@ export default function App() {
         if (Array.isArray(d.alarms)) setAlarms(d.alarms);
         if (d.capital != null) setCap(String(d.capital));
         if (d.riskPct != null) setRiskP(String(d.riskPct));
+        if (d.notifyAll != null) setNotifyAll(!!d.notifyAll);
         if (!d.onboarded) setShowOnboard(true); // ilk giriş → tanıtım
       } else {
         setShowOnboard(true); // hiç ayar yok = yeni kullanıcı
@@ -3225,8 +3232,8 @@ export default function App() {
     } catch (e) {}
     if (!user || !setReady.current) return;
     if (setSkip.current) { setSkip.current = false; return; }
-    setDoc(userSettingsDoc(user.uid), { alarms, capital: cap, riskPct: riskP, onboarded: true }, { merge: true }).catch(() => {});
-  }, [alarms, cap, riskP, user]);
+    setDoc(userSettingsDoc(user.uid), { alarms, capital: cap, riskPct: riskP, notifyAll, onboarded: true }, { merge: true }).catch(() => {});
+  }, [alarms, cap, riskP, notifyAll, user]);
   useEffect(() => { try { localStorage.setItem("pra_cur", cur); } catch (e) {} }, [cur]);
 
   // Sekme başlığı ve favicon — koddan ayarlanır, index.html'e bağımlı değil
@@ -3359,9 +3366,10 @@ export default function App() {
           // BİLDİRİM KAPISI: Telegram yalnızca kaliteli sinyalde çalar —
           // güven "güçlü" + hacim teyidi eksik değil + bilinen haber riski yüksek değil.
           // (Günlüğe HER sinyal kaydedilir; kapı sadece bildirimi filtreler.)
-          const notifyOk = d.sig.confidence === "güçlü"
+          const notifyOk = notifyAll ? true : (
+            d.sig.confidence === "güçlü"
             && d.sig.volConfirm !== "yok"
-            && (!d.newsRisk || d.newsRisk.level !== "yüksek");
+            && (!d.newsRisk || d.newsRisk.level !== "yüksek"));
           if (notifyOk) {
           // Telegram bildirimi (token/chat varsa) — türev ve haber bilgisiyle genişletilmiş
           const conf = Math.round(d.sig.strength * 100);
@@ -3405,7 +3413,7 @@ export default function App() {
     });
     setRows(results);
     setLastUpdate(new Date());
-  }, [watch, interval, soundOn, user]);
+  }, [watch, interval, soundOn, user, notifyAll]);
 
   useEffect(() => {
     loadAll();
@@ -3786,6 +3794,18 @@ export default function App() {
             <button className="chip" onClick={() => setSoundOn((v) => !v)}
               style={{ ...S.filterChip, borderColor: soundOn ? "#00e08a" : "var(--border2)", color: soundOn ? "#00e08a" : "var(--text3)", minWidth: 64 }}>
               {soundOn ? "Açık" : "Kapalı"}
+            </button>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 0", borderBottom: "1px solid var(--border1)" }}>
+            <div>
+              <div style={{ fontSize: 13.5, fontWeight: 600 }}>Telegram bildirim modu</div>
+              <div style={{ fontSize: 11, color: "var(--text3)", marginTop: 2 }}>
+                Kaliteli: sadece güçlü + hacim teyitli sinyaller (önerilen). Tümü: her AL/SAT geçişi — daha çok mesaj, daha çok gürültü.
+              </div>
+            </div>
+            <button className="chip" onClick={() => setNotifyAll((v) => !v)}
+              style={{ ...S.filterChip, borderColor: notifyAll ? "#f0c040" : "#00e08a", color: notifyAll ? "#f0c040" : "#00e08a", minWidth: 74 }}>
+              {notifyAll ? "Tümü" : "Kaliteli"}
             </button>
           </div>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 0 2px" }}>
