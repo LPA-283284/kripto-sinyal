@@ -828,7 +828,7 @@ async function recordJournalSignal(uid, entry) {
   if (dup) return;
   items.push({
     id: `${entry.base}-${Date.now()}`,
-    base: entry.base, iv: entry.iv, verdict: entry.verdict, regime: entry.regime || "?", rule: SIGNAL_RULE_VERSION,
+    base: entry.base, iv: entry.iv, verdict: entry.verdict, regime: entry.regime || "?", conf: entry.conf || "?", rule: SIGNAL_RULE_VERSION,
     price: entry.price, stop: entry.stop, tp1: entry.tp1,
     time: Math.floor(Date.now() / 1000),
     status: "bekliyor", resultPct: null, resolvedAt: null,
@@ -922,6 +922,7 @@ function journalStats(items) {
   return { total: items.length, resolvedCount: resolved.length, tp, st, tm, hitRate, avgResult, avgR, maxDD,
     byCoin: groupBy((it) => it.base), byIv: groupBy((it) => it.iv || "?"),
     byRegime: groupBy((it) => it.regime === "yukarı" ? "Ana trend yukarı" : it.regime === "aşağı" ? "Ana trend aşağı" : "Bilinmiyor"),
+    byConf: groupBy((it) => it.conf === "güçlü" ? "Güçlü sinyaller" : it.conf === "orta" ? "Orta sinyaller" : it.conf === "zayıf" ? "Zayıf sinyaller" : "Etiketsiz (eski kayıt)"),
     pending: items.filter((i) => i.status === "bekliyor").length };
 }
 
@@ -2997,6 +2998,14 @@ function SignalJournal({ user }) {
                     {g.hit == null ? "—" : `%${g.hit.toFixed(0)}`} · ort {g.avg >= 0 ? "+" : ""}{g.avg.toFixed(1)}%</span>
                 </div>
               ))}
+              <div style={{ fontSize: 11, fontWeight: 800, color: "var(--text3)", letterSpacing: 0.5, margin: "10px 0 6px" }}>GÜVEN BAZLI <span style={{ fontWeight: 400, letterSpacing: 0 }}>(orta sinyaller para ediyor mu? — bu kırılım cevaplayacak)</span></div>
+              {stats.byConf.map((g) => (
+                <div key={g.key} style={{ display: "flex", justifyContent: "space-between", fontSize: 12, padding: "3px 0", borderBottom: "1px solid var(--border1)" }}>
+                  <span style={{ color: "var(--text1)", fontWeight: 600 }}>{g.key} <span style={{ color: "var(--text4)" }}>({g.n})</span></span>
+                  <span style={{ color: g.hit == null ? "var(--text3)" : g.hit >= 50 ? "#00e08a" : "#ff4d6d" }}>
+                    {g.hit == null ? "—" : `%${g.hit.toFixed(0)}`} · ort {g.avg >= 0 ? "+" : ""}{g.avg.toFixed(1)}%</span>
+                </div>
+              ))}
               <div style={{ fontSize: 11, fontWeight: 800, color: "var(--text3)", letterSpacing: 0.5, margin: "10px 0 6px" }}>REJİM BAZLI <span style={{ fontWeight: 400, letterSpacing: 0 }}>(sinyal anındaki ana trend — sistem hangi piyasada iyi?)</span></div>
               {stats.byRegime.map((g) => (
                 <div key={g.key} style={{ display: "flex", justifyContent: "space-between", fontSize: 12, padding: "3px 0", borderBottom: "1px solid var(--border1)" }}>
@@ -3389,6 +3398,7 @@ export default function App() {
               base, iv: interval.v, verdict: d.sig.verdict,
               price: d.sig.price, stop: d.sig.stop, tp1: d.sig.tp1,
               regime: d.sig.trendState || "?", // rejim karnesi için (boğa/ayı ayrımı)
+              conf: d.sig.confidence || "?",   // güven karnesi için: güçlü/orta sinyaller ayrı ölçülür
             }).catch(() => {});
           }
         }
