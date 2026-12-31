@@ -1,6 +1,10 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from "react";
 import { initializeApp } from "firebase/app";
-import { getFirestore, doc, getDoc, setDoc, onSnapshot } from "firebase/firestore";
+import { getFirestore, doc, getDocFromServer, arrayUnion, arrayRemove, onSnapshot, runTransaction } from "firebase/firestore";
+import { connectSync, confirmAlarms, pendingTrade, usableTrade, settleDraft, removeAlarm,
+  writableDraft, draftValue, pendingAlarm, addAlarm,
+  datedTrade, accountSession, flushDrafts, tradeMatch, conflictMessage, unsaved, receiveDrafts, canAbandon } from "./sync.js";
+import { createJournal } from "./journal.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword,
   createUserWithEmailAndPassword, signInWithPopup, GoogleAuthProvider, signOut } from "firebase/auth";
 
@@ -51,8 +55,6 @@ const INTERVALS = [
   { v: "4h", label: "4sa" }, { v: "1d", label: "1gün" },
 ];
 const MTF = ["1h", "4h", "1d"];
-const STORAGE_KEY = "kripto_watch_v2";
-const PF_STORAGE_KEY = "kripto_portfoy_v1";
 const TABS = [
   { id: "piyasa", label: "Piyasa", icon: "📊" },
   { id: "portfoy", label: "Portföy", icon: "💼" },
@@ -806,87 +808,30 @@ const STRATEGIES = [
 // Sistemin dürüstlük ölçüsü: her AL/SAT sinyali kaydedilir, 72 saat içinde
 // TP mi STOP mu önce vurdu diye OTOMATİK değerlendirilir. Böylece
 // "isabet oranım gerçekte ne?" sorusunun cevabı tahmin değil, veri olur.
-const JOURNAL_MAX = 200;
-const JOURNAL_DEDUP_HOURS = 12; // aynı coin+yön için 12 saatte bir kayıt
+const journal = createJournal({
+  runTransaction: fn => runTransaction(db, fn), getDoc: getDocFromServer, ref: userJournalDoc,
+  fetch: (url, options) => fetch(url, options), now: Date.now, rule: SIGNAL_RULE_VERSION,
+  storage: (() => { try { return window.localStorage; } catch { return null; } })(),
+});
 
-async function loadJournal(uid) {
-  try {
-    const snap = await getDoc(userJournalDoc(uid));
-    if (snap.exists() && Array.isArray(snap.data().items)) return snap.data().items;
-  } catch (e) {}
-  return [];
-}
-async function saveJournal(uid, items) {
-  try { await setDoc(userJournalDoc(uid), { items: items.slice(-JOURNAL_MAX) }); } catch (e) {}
-}
-// Yeni sinyali kaydet (aynı coin+yön kısa sürede tekrarlanırsa atla)
-async function recordJournalSignal(uid, entry) {
-  if (!uid || !entry || !entry.stop || !entry.tp1) return;
-  const items = await loadJournal(uid);
-  const cutoff = Date.now() / 1000 - JOURNAL_DEDUP_HOURS * 3600;
-  const dup = items.some((it) => it.base === entry.base && it.verdict === entry.verdict && it.time > cutoff);
-  if (dup) return;
-  items.push({
-    id: `${entry.base}-${Date.now()}`,
-    base: entry.base, iv: entry.iv, verdict: entry.verdict, regime: entry.regime || "?", conf: entry.conf || "?", rule: SIGNAL_RULE_VERSION,
-    price: entry.price, stop: entry.stop, tp1: entry.tp1,
-    time: Math.floor(Date.now() / 1000),
-    status: "bekliyor", resultPct: null, resolvedAt: null,
-  });
-  await saveJournal(uid, items);
-}
-// Bekleyen kayıtları değerlendir: giriş anından itibaren 1s mumlarını yürüt,
-// stop mu tp1 mi ÖNCE vuruldu? İkisi aynı mumda ise KÖTÜMSER say (STOP).
-async function resolveJournal(uid) {
-  const items = await loadJournal(uid);
-  const pending = items.filter((it) => it.status === "bekliyor");
-  if (!pending.length) return items;
-  let changed = false;
-  for (const it of pending) {
-    try {
-      const url = `https://api.binance.com/api/v3/klines?symbol=${it.base}USDT&interval=1h&startTime=${(it.time + 1) * 1000}&limit=100`;
-      const r = await fetch(url);
-      if (!r.ok) continue;
-      const j = await r.json();
-      if (!Array.isArray(j) || !j.length) {
-        // Binance'te yoksa ve 14 gün geçtiyse değerlendirilemez olarak işaretle
-        if (Date.now() / 1000 - it.time > 14 * 86400) { it.status = "VERİ YOK"; it.resolvedAt = Math.floor(Date.now() / 1000); changed = true; }
-        continue;
-      }
-      const long = it.verdict === "AL";
-      let done = false, count = 0;
-      for (const k of j) {
-        const high = +k[2], low = +k[3], close = +k[4];
-        count++;
-        const hitStop = long ? low <= it.stop : high >= it.stop;
-        const hitTp = long ? high >= it.tp1 : low <= it.tp1;
-        if (hitStop) { // aynı mumda ikisi de vurulursa kötümser: STOP
-          it.status = "STOP";
-          it.resultPct = ((long ? it.stop - it.price : it.price - it.stop) / it.price) * 100;
-          it.resolvedAt = Math.floor(+k[0] / 1000); done = true; changed = true; break;
-        }
-        if (hitTp) {
-          it.status = "TP";
-          it.resultPct = ((long ? it.tp1 - it.price : it.price - it.tp1) / it.price) * 100;
-          it.resolvedAt = Math.floor(+k[0] / 1000); done = true; changed = true; break;
-        }
-        if (count >= 72) { // 72 saat: zaman aşımı, kapanışa göre sonuç
-          it.status = "ZAMAN";
-          it.resultPct = ((long ? close - it.price : it.price - close) / it.price) * 100;
-          it.resolvedAt = Math.floor(+k[0] / 1000); done = true; changed = true; break;
-        }
-      }
-      if (!done && j.length < 72 && Date.now() / 1000 - it.time > 4 * 86400) {
-        // 4 günden eski ama veri kısa: son kapanışla kapat
-        const lastClose = +j[j.length - 1][4];
-        it.status = "ZAMAN";
-        it.resultPct = ((it.verdict === "AL" ? lastClose - it.price : it.price - lastClose) / it.price) * 100;
-        it.resolvedAt = Math.floor(Date.now() / 1000); changed = true;
-      }
-    } catch (e) {}
-  }
-  if (changed) await saveJournal(uid, items);
-  return items;
+function JournalWarning({ view, global = false }) {
+  const { failed, volatile, writeReason, recordError, saving, writing, uncertain } = view;
+  const { error, readReason, missing, ambiguous, unknown } = global ? {} : view;
+  if (!failed && !saving && !recordError && !error && !missing && !ambiguous && !unknown) return null;
+  return <div role="alert" style={{ color: "#f0b90b", padding: 8 }}>
+    {recordError && <div>{recordError}</div>}
+    {saving && <div>Sinyal kaydediliyor, sayfayı kapatma.</div>}
+    {!!failed && <div>
+      {failed > uncertain && <span>{failed - uncertain} sinyal kaydedilemedi. </span>}
+      {!!uncertain && <span>{uncertain} sinyalin kaydı doğrulanamadı. </span>}
+      {writeReason} {volatile && "Sayfayı kapatma."}{" "}
+      <button type="button" disabled={writing} style={{ fontSize: 12 }} onClick={() => journal.retry(view.uid)}>Yeniden dene</button>
+    </div>}
+    {error && <div>{readReason || "Günlük okunamadı veya güncellenemedi."} Yenile’ye bas.</div>}
+    {!!unknown && <div>{unknown} coin Binance'te bulunamadı, değerlendirilemiyor.</div>}
+    {!!missing && <div>{missing} kayıt için fiyat verisi alınamadı.</div>}
+    {!!ambiguous && <div>{ambiguous} kayıt ayırt edilemediği için değerlendirilmedi.</div>}
+  </div>;
 }
 function journalStats(items) {
   const resolved = items.filter((it) => it.status === "TP" || it.status === "STOP" || it.status === "ZAMAN");
@@ -1010,7 +955,6 @@ const EX_COLOR = { Binance: "#f0b90b", MEXC: "#1972f5", Gate: "#e6486a", Bybit: 
 const CUR_SYM = { USD: "$", TRY: "₺", GBP: "£" };
 const CUR_ORDER = ["USD", "TRY", "GBP"];
 const MONEY = { cur: "USD", rates: { USD: 1, TRY: null, GBP: null } };
-const _alarmSent = new Set(); // aynı alarmın iki kez bildirmesini önler
 // Veri kaynağı sağlık takibi — başlıktaki durum noktaları buradan beslenir
 const API_STATUS = { borsa: null, coingecko: null, turev: null };
 const _apiOk = (k) => { API_STATUS[k] = { ok: true, t: Date.now() }; };
@@ -1242,7 +1186,7 @@ function MarketOverview() {
 
 // Seçili coinin tam detay kartı: grafik, sinyal, seviyeler, türev, AI yorumu.
 // Hem Genel hem İzleme sekmesinde kullanılır.
-function CoinDetail({ sel, selected, interval, setIntervalSel, cap, setCap, riskP, setRiskP }) {
+function CoinDetail({ sel, selected, interval, setIntervalSel, cap, setCap, riskP, setRiskP, draftStatus }) {
   // Sermaye + risk% artık App'ten gelir (Firestore'da, cihazlar arası aynı)
   if (!(sel && !sel.error && sel.sig)) return null;
   const srAll = findSupportResistance(sel.ohlc); // S/R bir kez hesaplanır (sentez + merdiven)
@@ -1380,9 +1324,11 @@ function CoinDetail({ sel, selected, interval, setIntervalSel, cap, setCap, risk
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                     <input value={cap} onChange={(e) => setCap(e.target.value)} placeholder="Sermayen ($)"
                       inputMode="decimal" style={{ ...S.input, width: 120, marginBottom: 0 }} />
+                    <small role="status">{draftStatus("capital")}</small>
                     <span style={{ fontSize: 11.5, color: "var(--text3)" }}>risk %</span>
                     <input value={riskP} onChange={(e) => setRiskP(e.target.value)} placeholder="1"
                       inputMode="decimal" style={{ ...S.input, width: 56, marginBottom: 0 }} />
+                    <small role="status">{draftStatus("riskPct")}</small>
                   </div>
                   {c > 0 && qty > 0 ? (
                     <div style={{ marginTop: 8, fontSize: 12.5, lineHeight: 1.6 }}>
@@ -1657,15 +1603,32 @@ function AllCoins({ onOpenChart, onAddCoin, watch }) {
 
 // ── Fiyat Alarmları: eşik geçilince Telegram + bip. Kontrol, uygulama AÇIKKEN
 // yapılır (~30 sn'de bir); 7/24 bildirim için sunucu kurulumu rehberine bak.
-function AlarmPanel({ alarms, setAlarms, watch }) {
-  const [coin, setCoin] = useState(watch[0] || "");
+function useAlarmForm(watch) {
+  const [selectedCoin, setCoin] = useState(watch[0] || "");
+  const coin = watch.includes(selectedCoin) ? selectedCoin : watch[0] || "";
+  const [saving, setSaving] = useState(false);
   const [dir, setDir] = useState("below");
   const [level, setLevel] = useState("");
-  const add = () => {
+  const retry = useRef(null);
+  useLayoutEffect(() => { retry.current = null; }, [coin, dir, level]);
+  return { coin, setCoin, saving, setSaving, dir, setDir, level, setLevel, retry };
+}
+
+function AlarmPanel({ alarms, setAlarms, watch, form }) {
+  const { coin, setCoin, saving, setSaving, dir, setDir, level, setLevel, retry } = form;
+  const add = async () => {
     const lv = parseFloat(level);
     if (!coin || !lv || lv <= 0) return;
-    setAlarms((a) => [...a, { id: Date.now() + "", coin, dir, level: lv, fired: false }]);
-    setLevel("");
+    const alarm = pendingAlarm(retry.current, { coin, dir, level: lv }, String(Date.now()));
+    retry.current = alarm;
+    setSaving(true);
+    try {
+      const clear = () => { if (retry.current === alarm) retry.current = null; };
+      if (await setAlarms(items => addAlarm(items, alarm), clear) && retry.current === alarm) {
+        clear();
+        setLevel("");
+      }
+    } finally { setSaving(false); }
   };
   return (
     <div style={S.card}>
@@ -1680,7 +1643,7 @@ function AlarmPanel({ alarms, setAlarms, watch }) {
         </select>
         <input value={level} onChange={(e) => setLevel(e.target.value)} placeholder="Fiyat ($)"
           inputMode="decimal" style={{ ...S.input, width: 110, marginBottom: 0 }} />
-        <button className="chip" onClick={add} style={S.addBtn}>+ Alarm kur</button>
+        <button className="chip" disabled={saving || !coin} onClick={add} style={S.addBtn}>+ Alarm kur</button>
       </div>
       {alarms.length > 0 && (
         <div style={{ marginTop: 10 }}>
@@ -1695,11 +1658,11 @@ function AlarmPanel({ alarms, setAlarms, watch }) {
               <span style={{ display: "inline-flex", gap: 6 }}>
                 {a.fired && (
                   <button className="chip" title="Yeniden kur"
-                    onClick={() => setAlarms((arr) => arr.map((x) => x.id === a.id ? { ...x, fired: false } : x))}
+                    onClick={() => setAlarms((arr) => arr.map((x) => a.id != null && x?.id === a.id ? { ...x, fired: false } : x))}
                     style={{ ...S.filterChip, borderColor: "#5b8def", color: "#5b8def", padding: "2px 8px" }}>↻</button>
                 )}
                 <button className="chip" title="Sil"
-                  onClick={() => setAlarms((arr) => arr.filter((x) => x.id !== a.id))}
+                  onClick={() => setAlarms(arr => removeAlarm(arr, a.id))}
                   style={{ ...S.filterChip, borderColor: "#ff4d6d", color: "#ff4d6d", padding: "2px 8px" }}>✕</button>
               </span>
             </div>
@@ -2208,7 +2171,9 @@ function fmtCur(amount, cur, rates) {
   return `${CUR_SYM[cur]}${v.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 }
 
-function Portfolio({ tx, setTx, rates, cur, setCur }) {
+function Portfolio({ tx: rows, setTx, writable, rates, cur, setCur, retry, session, busy, setBusy, fMsg, setFMsg }) {
+  const tx = useMemo(() => rows.filter(usableTrade), [rows]);
+  const dated = useMemo(() => tx.filter(datedTrade), [tx]);
   const [prices, setPrices] = useState({});
   const [loading, setLoading] = useState(false);
   const [history, setHistory] = useState(null); // portföy geçmiş değer serisi
@@ -2225,7 +2190,6 @@ function Portfolio({ tx, setTx, rates, cur, setCur }) {
   const [fPrice, setFPrice] = useState("");
   const [fFee, setFFee] = useState("");
   const [fDate, setFDate] = useState(() => new Date().toISOString().slice(0, 10)); // varsayılan bugün
-  const [fMsg, setFMsg] = useState("");
 
   // portföydeki coinlerin fiyatlarını çek
   const loadPrices = async () => {
@@ -2243,10 +2207,10 @@ function Portfolio({ tx, setTx, rates, cur, setCur }) {
   useEffect(() => {
     let alive = true;
     (async () => {
-      if (tx.length === 0) { setHistory(null); return; }
-      const coins = Array.from(new Set(tx.map((t) => t.coin)));
+      if (dated.length === 0) { setHistory(null); return; }
+      const coins = Array.from(new Set(dated.map((t) => t.coin)));
       // en eski işlem tarihinden bugüne kaç gün
-      const firstTs = Math.min(...tx.map((t) => t.ts));
+      const firstTs = Math.min(...dated.map((t) => t.ts));
       const daysSpan = Math.min(365, Math.ceil((Date.now() - firstTs) / 86400e3) + 2);
       if (daysSpan < 2) { setHistory(null); return; } // tek gün: grafik anlamsız
       // her coin için geçmiş fiyat haritası
@@ -2264,7 +2228,7 @@ function Portfolio({ tx, setTx, rates, cur, setCur }) {
         let val = 0, hasPrice = false;
         coins.forEach((c) => {
           let qty = 0;
-          tx.forEach((t) => {
+          dated.forEach((t) => {
             if (t.coin === c && t.ts <= dayTs) qty += t.type === "buy" ? t.amount : -t.amount;
           });
           if (qty > 1e-9 && hist[c]) {
@@ -2283,21 +2247,35 @@ function Portfolio({ tx, setTx, rates, cur, setCur }) {
     })();
     return () => { alive = false; };
     // eslint-disable-next-line
-  }, [tx]);
+  }, [dated]);
 
-  const addTx = () => {
+  const addTx = async () => {
+    if (busy || !writable()) return;
     const coin = fCoin.trim().toUpperCase();
     const amount = parseFloat(fAmount);
     const price = parseFloat(fPrice);
     if (!coin || !amount || amount <= 0 || !price || price <= 0) { setFMsg("Coin, miktar ve fiyat gerekli."); return; }
-    // seçilen tarihi kullan (yoksa bugün)
-    const ts = fDate ? new Date(fDate + "T12:00:00").getTime() : Date.now();
     const fee = Math.max(0, parseFloat(fFee) || 0);
-    const newTx = { id: Date.now() + "-" + Math.random().toString(36).slice(2, 6), coin, type: fType, amount, price, fee, ts };
-    setTx([...tx, newTx]);
+    const next = pendingTrade(retry.current, { coin, type: fType, amount, price, fee }, fDate);
+    if (!next) {
+      const old = retry.current.trade;
+      setFMsg(`Önceki işlemin sonucu belirsiz: ${old.coin} ${old.amount}. Önce aynı işlemi yeniden dene ya da sayfayı yenile.`);
+      return;
+    }
+    retry.current = next;
+    session.pending(retry.current);
+    setBusy(true);
+    setFMsg("");
+    let rejection;
+    const ok = await setTx({ add: retry.current.trade, onReject: message => { rejection = message; } });
+    setBusy(false);
+    if (!ok && !rejection) { setFMsg("Kayıt doğrulanamadı."); return; }
+    retry.current = null;
+    session.pending(null);
+    if (!ok) { setFMsg(rejection); return; }
     setFCoin(""); setFAmount(""); setFPrice(""); setFFee(""); setFMsg(`${coin} ${fType === "buy" ? "alımı" : "satışı"} eklendi${fee ? ` (ücret ${fmtPrice(fee)})` : ""}.`);
   };
-  const removeTx = (id) => setTx(tx.filter((t) => t.id !== id));
+  const removeTx = (id) => setTx({ remove: id });
 
   // pozisyonları hesapla (coin bazında ortalama maliyet + net miktar)
   // + GERÇEKLEŞEN kâr: satış anında (satış fiyatı - o anki ort. maliyet) × miktar.
@@ -2306,7 +2284,7 @@ function Portfolio({ tx, setTx, rates, cur, setCur }) {
   let realizedTotal = 0, realizedMonth = 0;
   const _now = new Date();
   const monthStart = new Date(_now.getFullYear(), _now.getMonth(), 1).getTime();
-  [...tx].sort((a, b) => (a.ts || 0) - (b.ts || 0)).forEach((t) => {
+  [...tx].sort((a, b) => (datedTrade(a) ? a.ts : 0) - (datedTrade(b) ? b.ts : 0)).forEach((t) => {
     if (!positions[t.coin]) positions[t.coin] = { coin: t.coin, qty: 0, cost: 0 };
     const p = positions[t.coin];
     if (t.type === "buy") { p.qty += t.amount; p.cost += t.amount * t.price + (t.fee || 0); } // ücret maliyete dahil
@@ -2314,7 +2292,7 @@ function Portfolio({ tx, setTx, rates, cur, setCur }) {
       const avg = p.qty > 0 ? p.cost / p.qty : 0;
       const gain = t.amount * (t.price - avg) - (t.fee || 0);
       realizedTotal += gain;
-      if ((t.ts || 0) >= monthStart) realizedMonth += gain;
+      if (datedTrade(t) && t.ts >= monthStart) realizedMonth += gain;
       p.qty -= t.amount; p.cost -= t.amount * avg;
       if (p.qty < 1e-9) { p.qty = 0; p.cost = 0; }
     }
@@ -2475,6 +2453,7 @@ function Portfolio({ tx, setTx, rates, cur, setCur }) {
       {/* Yeni işlem ekle */}
       <div style={{ marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--border1)" }}>
         <div style={{ ...S.moKey, marginBottom: 8 }}>İŞLEM EKLE</div>
+        <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
         <div style={{ display: "flex", gap: 6, marginBottom: 8, flexWrap: "wrap" }}>
           <button className="chip" onClick={() => setFType("buy")}
             style={{ ...S.filterChip, borderColor: fType === "buy" ? "#00e08a" : "var(--border2)", color: fType === "buy" ? "#00e08a" : "var(--text2)" }}>Alım</button>
@@ -2492,22 +2471,30 @@ function Portfolio({ tx, setTx, rates, cur, setCur }) {
             style={{ ...S.input, marginBottom: 0, flex: "1 1 80px" }} />
           <input value={fDate} onChange={(e) => setFDate(e.target.value)} type="date"
             style={{ ...S.input, marginBottom: 0, flex: "1 1 120px", colorScheme: "dark" }} />
-          <button className="chip" onClick={addTx} style={{ ...S.addBtn }}>+ Ekle</button>
+          <button className="chip" disabled={busy || !writable()} onClick={addTx} style={{ ...S.addBtn }}>{busy ? "Kaydediliyor…" : "+ Ekle"}</button>
         </div>
+        </fieldset>
         <div style={{ ...S.muted, marginTop: 6, fontSize: 10 }}>Tarih: coini ne zaman aldığın (geçmiş grafik için önemli). Ücret: borsa komisyonu — alımda maliyete eklenir, satışta kârdan düşülür.</div>
         {fMsg && <div style={{ ...S.muted, marginTop: 8 }}>{fMsg}</div>}
+        {!writable() && <div role="alert">İşlem kanalı kapalı. Sayfayı yenile.</div>}
+        {canAbandon(retry.current, rows, busy) && <button className="chip" onClick={() => {
+          if (!window.confirm("Önceki işlem geç kaydedilmiş olabilir. Bırakılsın mı?")) return;
+          retry.current = null;
+          session.pending(null);
+          setFMsg("");
+        }}>Önceki denemeyi bırak</button>}
       </div>
 
       {/* İşlem geçmişi */}
-      {tx.length > 0 && (
+      {rows.length > 0 && (
         <div style={{ marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--border1)" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-            <div style={S.moKey}>İŞLEM GEÇMİŞİ ({tx.length})</div>
+            <div style={S.moKey}>İŞLEM GEÇMİŞİ ({rows.length})</div>
             {tx.length > 0 && (
               <button className="chip" onClick={() => {
                 const rows = [["tarih", "coin", "tip", "miktar", "fiyat_usd", "ucret_usd", "toplam_usd"]];
-                [...tx].sort((a, b) => (a.ts || 0) - (b.ts || 0)).forEach((t) => rows.push([
-                  new Date(t.ts || 0).toISOString().slice(0, 10), t.coin,
+                [...tx].sort((a, b) => (datedTrade(a) ? a.ts : 0) - (datedTrade(b) ? b.ts : 0)).forEach((t) => rows.push([
+                  datedTrade(t) ? new Date(t.ts).toISOString().slice(0, 10) : "", t.coin,
                   t.type === "buy" ? "ALIM" : "SATIM",
                   t.amount, t.price, (t.fee || 0).toFixed(2),
                   (t.amount * t.price + (t.type === "buy" ? 1 : -1) * (t.fee || 0)).toFixed(2),
@@ -2520,15 +2507,17 @@ function Portfolio({ tx, setTx, rates, cur, setCur }) {
               }} style={{ ...S.filterChip, borderColor: "#5b8def", color: "#5b8def" }}>⬇ CSV indir</button>
             )}
           </div>
-          {tx.slice().reverse().map((t) => (
-            <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 0", fontSize: 12, borderBottom: "1px solid var(--border0)" }}>
+          {rows.slice().reverse().map((t, i) => !usableTrade(t) ? (
+            <div key={i}>{typeof t.coin === "string" ? t.coin : ""} eksik kayıt</div>
+          ) : (
+            <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 0", fontSize: 12, borderBottom: "1px solid var(--border0)" }}>
               <span style={{ ...S.badge, color: t.type === "buy" ? "#00e08a" : "#ff4d6d", borderColor: t.type === "buy" ? "#00e08a" : "#ff4d6d", fontSize: 10 }}>
                 {t.type === "buy" ? "AL" : "SAT"}
               </span>
               <span style={{ fontWeight: 700, flex: "0 0 72px", display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <CoinLogo base={t.coin} size={18} /> {t.coin}</span>
               <span style={{ flex: 1, color: "var(--text2)" }}>{t.amount.toLocaleString("en-US", { maximumFractionDigits: 6 })} × {fmtPrice(t.price)}{t.fee ? <span style={{ color: "var(--text4)", fontSize: 10 }}> +{fmtPrice(t.fee)} ücret</span> : null}</span>
-              <span style={{ fontSize: 10, color: "var(--text4)" }}>{new Date(t.ts).toLocaleDateString("tr-TR")}</span>
+              <span style={{ fontSize: 10, color: "var(--text4)" }}>{datedTrade(t) ? new Date(t.ts).toLocaleDateString("tr-TR") : "—"}</span>
               <button onClick={() => removeTx(t.id)} style={S.removeBtn} className="chip">✕</button>
             </div>
           ))}
@@ -2907,9 +2896,8 @@ function BacktestPanel() {
 }
 
 const J_COLOR = { TP: "#00e08a", STOP: "#ff4d6d", ZAMAN: "#f0c040", "bekliyor": "var(--text3)", "VERİ YOK": "var(--text4)" };
-function SignalJournal({ user }) {
-  const [items, setItems] = useState(null);
-  const [busy, setBusy] = useState(false);
+function SignalJournal({ user, view }) {
+  const { items, busy, error } = view;
   const [sysKarne, setSysKarne] = useState(null); // 7/24 sunucu karnesi (varsa)
 
   useEffect(() => {
@@ -2917,13 +2905,7 @@ function SignalJournal({ user }) {
     fetch(SYSTEM_JOURNAL_URL).then((r) => r.json()).then(setSysKarne).catch(() => {});
   }, []);
 
-  const refresh = useCallback(async () => {
-    if (!user) return;
-    setBusy(true);
-    try { setItems(await resolveJournal(user.uid)); } // önce değerlendir, sonra göster
-    catch (e) { setItems(await loadJournal(user.uid)); }
-    finally { setBusy(false); }
-  }, [user]);
+  const refresh = useCallback(() => { if (user) journal.refresh(user.uid); }, [user]);
 
   useEffect(() => { refresh(); }, [refresh]);
 
@@ -2957,9 +2939,10 @@ function SignalJournal({ user }) {
           </div>
         </div>
       )}
-      {items === null && <div style={S.muted}>Yükleniyor…</div>}
+      <JournalWarning view={view} />
+      {items === null && !error && <div style={S.muted}>Yükleniyor…</div>}
 
-      {stats && stats.total === 0 && (
+      {!error && stats && stats.total === 0 && (
         <div style={{ ...S.muted, marginTop: 8 }}>
           Henüz kayıt yok. İzleme listendeki bir coin AL veya SAT sinyaline döndüğünde buraya otomatik
           kaydedilir ve 72 saat içinde hedef mi stop mu önce vuruldu diye değerlendirilir.
@@ -3026,8 +3009,8 @@ function SignalJournal({ user }) {
           )}
 
           <div style={{ marginTop: 12 }}>
-            {recent.map((it) => (
-              <div key={it.id} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "6px 0",
+            {recent.map((it, index) => (
+              <div key={it.id + "-" + index} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "6px 0",
                 borderBottom: "1px solid var(--border1)", fontSize: 12.5 }}>
                 <span style={{ color: "var(--text1)", fontWeight: 600, minWidth: 86, display: "inline-flex", alignItems: "center", gap: 6 }}>
                   <CoinLogo base={it.base} size={18} /> {it.base}
@@ -3185,10 +3168,12 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  const [watch, setWatch] = useState(() => {
-    try { const s = JSON.parse(localStorage.getItem(STORAGE_KEY)); if (Array.isArray(s) && s.length) return s; } catch (e) {}
-    return ["BTC", "ETH", "SOL"];
-  });
+  return <Account key={user?.uid ?? "guest"} user={user} />;
+}
+
+function Account({ user }) {
+  const [watch, setWatch] = useState([]);
+  const alarmForm = useAlarmForm(watch);
   const [interval, setIntervalSel] = useState(INTERVALS[3]); // varsayılan 1gün (grafik için)
   const [rows, setRows] = useState({});
   const [selected, setSelected] = useState("BTC");
@@ -3202,47 +3187,83 @@ export default function App() {
   const [tab, setTab] = useState("piyasa");
   const [chartCoin, setChartCoin] = useState(null); // TradingView penceresi için
   const [cur, setCur] = useState(() => { try { return localStorage.getItem("pra_cur") || "USD"; } catch (e) { return "USD"; } });
-  const [alarms, setAlarms] = useState(() => { try { return JSON.parse(localStorage.getItem("pra_alarms") || "[]"); } catch (e) { return []; } });
-  const [cap, setCap] = useState(() => { try { return localStorage.getItem("pra_capital") || ""; } catch (e) { return ""; } });
-  const [riskP, setRiskP] = useState(() => { try { return localStorage.getItem("pra_riskpct") || "1"; } catch (e) { return "1"; } });
-  const [showOnboard, setShowOnboard] = useState(false);
-  const [notifyAll, setNotifyAll] = useState(false); // false = sadece kaliteli sinyaller (varsayılan)
-  const setReady = useRef(false); const setSkip = useRef(false);
-
-  // Ayarları Firebase'den dinle (alarm/sermaye/risk artık cihazlar arası aynı)
+  const [prefs, setPrefs] = useState({});
+  const [session] = useState(() => accountSession(user?.uid));
+  const [initialTrade] = useState(() => session.pending());
+  const retry = useRef(initialTrade);
+  const [tradeBusy, setTradeBusy] = useState(false);
+  const [draft, setDraft] = useState(() => session.drafts());
+  const drafts = useRef(draft);
+  const serverPrefs = useRef({ data: {}, versions: {} });
+  const writes = useRef(new Map());
+  const updateDraft = next => {
+    drafts.current = next;
+    session.drafts(next);
+    setDraft(next);
+  };
+  const [messages, setMessages] = useState({});
+  const sync = useRef({});
+  const latestAlarms = useRef([]);
+  const sent = useRef(new Set());
+  const alarms = prefs.alarms ?? [];
+  const cap = draftValue(draft.capital, prefs.capital ?? "");
+  const riskP = draftValue(draft.riskPct, prefs.riskPct ?? "1");
+  const notifyAll = prefs.notifyAll ?? false;
+  const [showOnboard, setShowOnboard] = useState(null);
+  const save = (kind, change) => sync.current[kind]?.save(change) ?? Promise.resolve(false);
+  const setAlarms = (value, onReject) => save("settings", { field: "alarms", value, onReject });
+  const setNotifyAll = value => save("settings", { field: "notifyAll", value });
+  const timers = useRef({});
   useEffect(() => {
-    if (!user) return;
-    setReady.current = false;
-    const unsub = onSnapshot(userSettingsDoc(user.uid), (snap) => {
-      if (snap.exists()) {
-        const d = snap.data();
-        setSkip.current = true;
-        if (Array.isArray(d.alarms)) setAlarms(d.alarms);
-        if (d.capital != null) setCap(String(d.capital));
-        if (d.riskPct != null) setRiskP(String(d.riskPct));
-        if (d.notifyAll != null) setNotifyAll(!!d.notifyAll);
-        if (!d.onboarded) setShowOnboard(true); // ilk giriş → tanıtım
-      } else {
-        setShowOnboard(true); // hiç ayar yok = yeni kullanıcı
-        setDoc(userSettingsDoc(user.uid), { alarms, capital: cap, riskPct: riskP, onboarded: false }).catch(() => {});
-      }
-      setReady.current = true;
-    }, () => { setReady.current = true; });
-    return () => unsub();
-    // eslint-disable-next-line
-  }, [user]);
-
-  // Ayarlar değişince: yerel + Firebase'e yaz
+    const pending = timers.current;
+    return () => Object.values(pending).forEach(clearTimeout);
+  }, []);
   useEffect(() => {
-    try {
-      localStorage.setItem("pra_alarms", JSON.stringify(alarms));
-      localStorage.setItem("pra_capital", cap);
-      localStorage.setItem("pra_riskpct", riskP);
-    } catch (e) {}
-    if (!user || !setReady.current) return;
-    if (setSkip.current) { setSkip.current = false; return; }
-    setDoc(userSettingsDoc(user.uid), { alarms, capital: cap, riskPct: riskP, notifyAll, onboarded: true }, { merge: true }).catch(() => {});
-  }, [alarms, cap, riskP, notifyAll, user]);
+    if (!Object.values(draft).some(unsaved)) return;
+    const warn = event => { event.preventDefault(); event.returnValue = true; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [draft]);
+  const writeDraft = field => {
+    clearTimeout(timers.current[field]);
+    const pending = drafts.current[field];
+    if (!writableDraft(pending) || auth.currentUser?.uid !== user.uid) return;
+    if (writes.current.has(pending)) return writes.current.get(pending);
+    const entry = { value: pending.value, status: "Kaydediliyor" };
+    updateDraft({ ...drafts.current, [field]: entry });
+    const channel = sync.current.settings;
+    let version;
+    const task = save("settings", { field, value: entry.value,
+      onStart: () => { version = serverPrefs.current.versions[field]; },
+    }).then(ok => {
+      writes.current.delete(entry);
+      if (channel === sync.current.settings && drafts.current[field] === entry)
+        updateDraft(settleDraft(drafts.current, field, entry, ok, version !== serverPrefs.current.versions[field]));
+    });
+    writes.current.set(entry, task);
+    return task;
+  };
+  const edit = (field, value) => {
+    clearTimeout(timers.current[field]);
+    updateDraft({ ...drafts.current, [field]: { value, status: "Kaydedilmedi" } });
+    timers.current[field] = setTimeout(() => writeDraft(field), 500);
+  };
+  const draftStatus = field => {
+    const entry = draft[field];
+    if (!entry?.restored) return entry?.status;
+    return <>Kaydedilmemiş önceki değer: {entry.value}{" "}
+      <button className="chip" onClick={() => edit(field, entry.value)}>Kullan</button>
+      <button className="chip" onClick={() => updateDraft({ ...drafts.current, [field]: undefined })}>Sil</button>
+    </>;
+  };
+  const logout = async () => {
+    const saved = await flushDrafts(drafts, writeDraft);
+    if (auth.currentUser?.uid !== user.uid) return;
+    if (saved || window.confirm("Kaydedilmemiş sermaye/risk değişikliği var. Yine de çıkılsın mı?"))
+      await signOut(auth);
+  };
+  const setCap = value => edit("capital", value);
+  const setRiskP = value => edit("riskPct", value);
   useEffect(() => { try { localStorage.setItem("pra_cur", cur); } catch (e) {} }, [cur]);
 
   // Sekme başlığı ve favicon — koddan ayarlanır, index.html'e bağımlı değil
@@ -3279,19 +3300,30 @@ export default function App() {
       return () => mq.removeEventListener("change", apply);
     }
   }, [theme]);
-  const [tx, setTx] = useState(() => {
-    try { const s = JSON.parse(localStorage.getItem(PF_STORAGE_KEY)); if (Array.isArray(s)) return s; } catch (e) {}
-    return [];
-  });
+  const [tx, setTx] = useState(null);
+  const [tradeMessage, setTradeMessage] = useState("");
+  useEffect(() => {
+    if (!tx || tradeBusy || !retry.current) return;
+    const match = tradeMatch(tx, retry.current.trade);
+    if (match === "missing") {
+      setTradeMessage(prev => prev || "Önceki işlem henüz sunucuda görünmüyor. Aynı işlemle yeniden deneyebilirsin.");
+      return;
+    }
+    retry.current = null;
+    session.pending(null);
+    setTradeMessage(match === "same" ? "Önceki işlem zaten kaydedilmiş." : conflictMessage);
+  }, [tx, tradeBusy, session]);
   const [rates, setRates] = useState({ USD: 1, TRY: null, GBP: null });
   // Global para birimini senkronla — fmtPrice/fmtBig tüm uygulamada buna göre yazar
   MONEY.cur = cur; MONEY.rates = rates;
   const prevVerdicts = useRef({});
+  const activeUid = useRef(user?.uid);
+  useLayoutEffect(() => {
+    activeUid.current = user?.uid;
+    prevVerdicts.current = {};
+    return () => { activeUid.current = null; };
+  }, [user?.uid]);
   const timerRef = useRef(null);
-  const fbReady = useRef(false);       // ilk Firebase verisi geldi mi
-  const skipNextWrite = useRef(false); // Firebase'den gelen değişikliği geri yazma
-  const pfReady = useRef(false);
-  const pfSkip = useRef(false);
 
   // Döviz kurlarını çek (bir kez + saatte bir)
   useEffect(() => {
@@ -3302,71 +3334,55 @@ export default function App() {
     return () => { alive = false; clearInterval(id); };
   }, []);
 
-  // Portföyü Firebase'den dinle
-  useEffect(() => {
-    if (!user) return; // giriş yoksa senkron yok
-    pfReady.current = false;
-    const ref = userPortfolioDoc(user.uid);
-    const unsub = onSnapshot(ref, (snap) => {
-      if (snap.exists()) {
-        const data = snap.data();
-        if (Array.isArray(data.tx)) {
-          pfSkip.current = true;
-          setTx(data.tx);
-          try { localStorage.setItem(PF_STORAGE_KEY, JSON.stringify(data.tx)); } catch (e) {}
-        }
-      } else {
-        setDoc(ref, { tx: [] }).catch(() => {});
-      }
-      pfReady.current = true;
-    }, () => { pfReady.current = true; });
-    return () => unsub();
-    // eslint-disable-next-line
-  }, [user]);
-
-  // Portföy değişince kaydet + Firebase'e yaz
-  useEffect(() => {
-    try { localStorage.setItem(PF_STORAGE_KEY, JSON.stringify(tx)); } catch (e) {}
-    if (!user || !pfReady.current) return;
-    if (pfSkip.current) { pfSkip.current = false; return; }
-    setDoc(userPortfolioDoc(user.uid), { tx }).catch(() => {});
-  }, [tx, user]);
-
-  // Firebase'i dinle: başka cihazda değişince burada da güncellensin
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!user) return;
-    fbReady.current = false;
-    const ref = userWatchDoc(user.uid);
-    const unsub = onSnapshot(ref, (snap) => {
-      if (snap.exists()) {
-        const data = snap.data();
-        if (Array.isArray(data.coins)) {
-          skipNextWrite.current = true;
-          setWatch(data.coins);
-          try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data.coins)); } catch (e) {}
-        }
-      } else {
-        setDoc(ref, { coins: watch }).catch(() => {});
-      }
-      fbReady.current = true;
-    }, () => { fbReady.current = true; });
-    return () => unsub();
-    // eslint-disable-next-line
+    const connect = (kind, ref, label, receive) => connectSync({
+      kind, ref, receive, listen: onSnapshot, arrayUnion, arrayRemove,
+      transact: fn => runTransaction(db, fn),
+      status: message => setMessages(prev => ({ ...prev, [label]: message })),
+    });
+    sync.current = {
+      tx: connect("tx", userPortfolioDoc(user.uid), "Portföy", data => setTx(data.tx)),
+      coins: connect("coins", userWatchDoc(user.uid), "İzleme listesi", data => setWatch(data.coins)),
+      settings: connect("settings", userSettingsDoc(user.uid), "Ayarlar", data => {
+        const next = receiveDrafts(drafts.current, serverPrefs.current, data);
+        serverPrefs.current = next.server;
+        if (next.drafts !== drafts.current) updateDraft(next.drafts);
+        latestAlarms.current = data.alarms ?? [];
+        confirmAlarms(sent.current, latestAlarms.current);
+        setPrefs({ onboarded: false, ...data });
+      }),
+    };
+    return () => {
+      Object.values(sync.current).forEach(channel => channel.close());
+      sync.current = {};
+    };
   }, [user]);
 
-  // Liste değişince: yerel kaydet + Firebase'e yaz
+  const [journalState, setJournalState] = useState(null);
+  const journalView = user && journalState?.uid === user.uid ? journalState : { items: null };
   useEffect(() => {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(watch)); } catch (e) {}
-    if (!user || !fbReady.current) return;
-    if (skipNextWrite.current) { skipNextWrite.current = false; return; }
-    setDoc(userWatchDoc(user.uid), { coins: watch }).catch(() => {});
-  }, [watch, user]);
+    if (!user?.uid) return;
+    journal.retry(user.uid);
+    return journal.subscribe(user.uid, setJournalState);
+  }, [user?.uid]);
 
+  const loadNumber = useRef(0), settings = useRef(null);
+  useLayoutEffect(() => {
+    settings.current = { watch, iv: interval.v, applied: 0 };
+    return () => { settings.current = null; };
+  }, [watch, interval.v, user?.uid]);
   const loadAll = useCallback(async () => {
+    const number = ++loadNumber.current, current = settings.current;
+    if (activeUid.current !== user?.uid || current?.watch !== watch || current.iv !== interval.v) return;
+    if (user) journal.retry(user.uid, true);
     const results = {};
     await Promise.all(watch.map(async (base) => {
       try { results[base] = await fetchCoin(base, interval.v); } catch (e) { results[base] = { error: true }; }
     }));
+    if (activeUid.current !== user?.uid || auth.currentUser?.uid !== user?.uid ||
+        settings.current !== current || number < current.applied) return;
+    current.applied = number;
     Object.entries(results).forEach(([base, d]) => {
       if (d.sig) {
         const prev = prevVerdicts.current[base];
@@ -3394,31 +3410,30 @@ export default function App() {
           }
           // Sinyal günlüğüne kaydet — sistemin isabet oranı böyle ölçülür
           if (user && (d.sig.verdict === "AL" || d.sig.verdict === "SAT")) {
-            recordJournalSignal(user.uid, {
+            journal.record(user.uid, {
               base, iv: interval.v, verdict: d.sig.verdict,
               price: d.sig.price, stop: d.sig.stop, tp1: d.sig.tp1,
               regime: d.sig.trendState || "?", // rejim karnesi için (boğa/ayı ayrımı)
               conf: d.sig.confidence || "?",   // güven karnesi için: güçlü/orta sinyaller ayrı ölçülür
-            }).catch(() => {});
+            });
           }
         }
         prevVerdicts.current[base] = d.sig.verdict;
         // ── FİYAT ALARMLARI: eşik geçildiyse bir kez tetikle ──
-        setAlarms((curA) => {
-          let changed = false;
-          const upd = curA.map((a) => {
-            if (a.coin !== base || a.fired) return a;
+        const fired = new Map();
+        latestAlarms.current.forEach(a => {
+            if (a.coin !== base || a.fired) return;
             const hit = a.dir === "above" ? d.price >= a.level : d.price <= a.level;
-            if (!hit) return a;
-            if (_alarmSent.has(a.id)) return { ...a, fired: true };
-            _alarmSent.add(a.id);
-            changed = true;
+            if (!hit || sent.current.has(a.id)) return;
+            sent.current.add(a.id);
+            fired.set(a.id, Date.now());
             sendTelegram(`⏰ ALARM: ${base} ${fmtPrice(a.level)} ${a.dir === "above" ? "ÜZERİNE ÇIKTI" : "ALTINA İNDİ"}\nŞu an: ${fmtPrice(d.price)}\n\n(Fiyat alarmı — yatırım tavsiyesi değildir.)`);
             if (soundOn) beep("hold");
-            return { ...a, fired: true, firedAt: Date.now() };
-          });
-          return changed ? upd : curA;
         });
+        if (fired.size) {
+          setAlarms(list => list.map(a => a?.id != null && fired.has(a.id) && !a.fired
+            ? { ...a, fired: true, firedAt: fired.get(a.id) } : a));
+        }
       }
     });
     setRows(results);
@@ -3431,8 +3446,8 @@ export default function App() {
     return () => clearInterval(timerRef.current);
   }, [loadAll]);
 
-  const remove = (base) => {
-    setWatch((w) => w.filter((s) => s !== base));
+  const remove = async (base) => {
+    if (!await save("coins", { remove: base })) return;
     if (selected === base) setSelected((prev) => watch.find((x) => x !== base) || "");
   };
 
@@ -3443,7 +3458,8 @@ export default function App() {
     setAdding(true); setAddMsg("Borsalarda aranıyor…");
     try {
       const r = await resolveExchange(base, interval.v);
-      setWatch((w) => [...w, base]); setSelected(base);
+      if (!await save("coins", { add: base })) { setAddMsg("Kayıt doğrulanamadı."); return; }
+      setSelected(base);
       setAddMsg(`${base} eklendi (${r.ex}).`); setSearch("");
     } catch (e) { setAddMsg(`"${base}" hiçbir borsada bulunamadı.`); }
     finally { setAdding(false); }
@@ -3456,7 +3472,7 @@ export default function App() {
     if (watch.includes(base)) return { ok: false, msg: `${base} zaten listede` };
     try {
       const r = await resolveExchange(base, interval.v);
-      setWatch((w) => w.includes(base) ? w : [...w, base]);
+      if (!await save("coins", { add: base })) return { ok: false, msg: "Kayıt doğrulanamadı." };
       // Not: setSelected ÇAĞRILMAZ — kullanıcı olduğu ekranda kalır; coin verisi
       // arka planda yüklenir ve İzleme sekmesinde hazır olur (boş ekran sorunu çözümü).
       return { ok: true, msg: `${base} eklendi (${r.ex})`, ex: r.ex };
@@ -3630,15 +3646,21 @@ export default function App() {
             <span className="live-dot" />
           </div>
         </header>
+        {Object.entries(messages).map(([label, message]) => message &&
+          <div role="alert" key={label}>{label} — {message}</div>)}
+        {Object.entries(draft).map(([field, entry]) => unsaved(entry) && <div key={field} role="status">
+          {field === "capital" ? "Sermaye" : "Risk"} — {draftStatus(field)}
+        </div>)}
+        {!(tab === "araclar" && subtab === "gunluk") && <JournalWarning view={journalView} global />}
 
         {chartCoin && (
           <ChartModal base={chartCoin} ex={rows[chartCoin] ? rows[chartCoin].ex : null}
             interval={interval.v} onClose={() => setChartCoin(null)} />
         )}
-        {showOnboard && user && (
+        {(showOnboard ?? (prefs.onboarded === false)) && user && (
           <OnboardingModal onClose={() => {
             setShowOnboard(false);
-            setDoc(userSettingsDoc(user.uid), { onboarded: true }, { merge: true }).catch(() => {});
+            if (!prefs.onboarded) save("settings", { field: "onboarded", value: true });
           }} />
         )}
 
@@ -3696,7 +3718,7 @@ export default function App() {
         </div>
 
         {/* Seçili coin: grafik + sinyal kutusu (ortak bileşen) */}
-        <CoinDetail sel={sel} selected={selected} interval={interval} setIntervalSel={setIntervalSel} cap={cap} setCap={setCap} riskP={riskP} setRiskP={setRiskP} />
+        <CoinDetail sel={sel} selected={selected} interval={interval} setIntervalSel={setIntervalSel} cap={cap} setCap={setCap} riskP={riskP} setRiskP={setRiskP} draftStatus={draftStatus} />
 
         {/* Trend coinler — en altta, keşif amaçlı */}
         <TrendCoins onAddCoin={addSymbol} watch={watch} />
@@ -3754,13 +3776,15 @@ export default function App() {
           </div>
           {addMsg && <div style={{ ...S.muted, marginTop: 8 }}>{addMsg}</div>}
         </div>
-        <AlarmPanel alarms={alarms} setAlarms={setAlarms} watch={watch} />
+        <AlarmPanel alarms={alarms} setAlarms={setAlarms} watch={watch} form={alarmForm} />
           </>)}
 
           {/* ===== PORTFÖY SEKMESİ ===== */}
-          {tab === "portfoy" && (<>
-        <Portfolio tx={tx} setTx={setTx} rates={rates} cur={cur} setCur={setCur} />
-          </>)}
+          {tab === "portfoy" && tx && (
+            <Portfolio tx={tx} setTx={change => save("tx", change)} rates={rates} cur={cur} setCur={setCur}
+              writable={() => sync.current.tx?.writable()} fMsg={tradeMessage} setFMsg={setTradeMessage}
+              retry={retry} session={session} busy={tradeBusy} setBusy={setTradeBusy} />
+          )}
 
           {/* ===== HABERLER SEKMESİ ===== */}
           {tab === "piyasa" && subtab === "coinler" && (<>
@@ -3779,7 +3803,7 @@ export default function App() {
         <RiskCalc />
           </>)}
           {tab === "araclar" && subtab === "gunluk" && (<>
-        <SignalJournal user={user} />
+        <SignalJournal user={user} view={journalView} />
           </>)}
           {tab === "araclar" && subtab === "backtest" && (<>
         <BacktestPanel />
@@ -3813,7 +3837,7 @@ export default function App() {
                 Kaliteli: sadece güçlü + hacim teyitli sinyaller (önerilen). Tümü: her AL/SAT geçişi — daha çok mesaj, daha çok gürültü.
               </div>
             </div>
-            <button className="chip" onClick={() => setNotifyAll((v) => !v)}
+            <button className="chip" onClick={() => setNotifyAll(!notifyAll)}
               style={{ ...S.filterChip, borderColor: notifyAll ? "#f0c040" : "#00e08a", color: notifyAll ? "#f0c040" : "#00e08a", minWidth: 74 }}>
               {notifyAll ? "Tümü" : "Kaliteli"}
             </button>
@@ -3823,7 +3847,7 @@ export default function App() {
               <div style={{ fontSize: 13.5, fontWeight: 600 }}>Oturum</div>
               <div style={{ fontSize: 11, color: "var(--text3)", marginTop: 2 }}>{user && user.email ? user.email : "Giriş yapıldı"}</div>
             </div>
-            <button className="chip" onClick={() => signOut(auth)}
+            <button className="chip" onClick={logout}
               style={{ ...S.filterChip, borderColor: "#ff4d6d", color: "#ff4d6d" }}>
               ⎋ Çıkış yap
             </button>
