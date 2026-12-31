@@ -1,27 +1,42 @@
-name: Deploy Vite site to Pages
+name: Test ve elle yayin
 
+# main'e gonderim yalniz test eder. Yayin, Actions ekranindan commit numarasi yazilarak elle baslatilir.
 on:
   push:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      commit:
+        description: Yayinlanacak tam commit numarasi (40 karakter)
+        required: true
+        type: string
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
-  cancel-in-progress: true
+  group: pages-${{ github.event_name }}
+  cancel-in-progress: false
 
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Commit main uzerinde mi
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ]
+          printf '%s' "$COMMIT" | grep -qxE '[0-9a-f]{40}'
+          git merge-base --is-ancestor "$COMMIT" HEAD
+          git checkout --detach "$COMMIT"
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -32,16 +47,32 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Test
+        run: npm test --if-present
+
       - name: Build
         run: npm run build
 
-      - name: Setup Pages
-        uses: actions/configure-pages@v5
-
       - name: Upload
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-pages-artifact@v3
         with:
           path: ./dist
 
+  deploy:
+    if: github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
       - name: Deploy
+        id: deployment
         uses: actions/deploy-pages@v4
